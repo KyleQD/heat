@@ -21,7 +21,8 @@ export interface EventDetailRow {
   lat: number;
   lng: number;
   timezone: string;
-  startsAt: Date;
+  startsAt: Date | null;
+  localDate: string | null;
   endsAt: Date | null;
   startsAtPrecision: string;
   priceMin: string | null;
@@ -61,6 +62,7 @@ export async function fetchEventDetail(
       ST_X(e.location::geometry) AS "lng",
       e.timezone,
       e.starts_at AS "startsAt", e.ends_at AS "endsAt",
+      e.starts_local_date::text AS "localDate",
       COALESCE(e.starts_at_precision, 'exact') AS "startsAtPrecision",
       e.price_min::text AS "priceMin", e.price_max::text AS "priceMax",
       e.currency, e.canonical_ticket_url AS "ticketUrl",
@@ -116,7 +118,8 @@ export function presentEventDetail(
         : null,
     location: { lat: Number(row.lat), lng: Number(row.lng) },
     timezone: row.timezone,
-    startsAt: row.startsAt.toISOString() as EventDetailResponse["startsAt"],
+    startsAt: row.startsAt?.toISOString() as EventDetailResponse["startsAt"] ?? null,
+    localDate: row.localDate ?? null,
     endsAt: row.endsAt ? (row.endsAt.toISOString() as EventDetailResponse["endsAt"]) : null,
     startsAtPrecision: row.startsAtPrecision as "exact" | "time_tbd" | "date_tbd" | "date_only",
     priceMin: row.priceMin != null ? Number(row.priceMin) : null,

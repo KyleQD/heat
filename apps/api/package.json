@@ -18,10 +18,11 @@
     "@heat/api-contracts": "*",
     "@heat/config": "*",
     "@heat/domain": "*",
-    "fastify": "^5.12.1",
+    "@heat/intelligence": "*",
+    "fastify": "^5.12.5",
     "ioredis": "^5.11.1",
     "pg": "^8.13.1",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

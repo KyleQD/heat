@@ -236,3 +236,36 @@ final class StoreTests: XCTestCase {
         XCTAssertFalse(selection.detailLoading)
     }
 }
+
+extension StoreTests {
+    func testIdentityChangeClearsSavedEventsAndPersonalizedDetailCache() throws {
+        let (_, discovery, selection, stars, _, _, _) = makeStores()
+        let detail = try ISO8601Decoder.make().decode(EventDetail.self, from: Data(Self.detailJSON.utf8))
+        selection.ingest(detail: detail)
+        stars.reconcile(id: detail.id, starred: true, count: 9)
+        XCTAssertTrue(stars.isStarred(detail.id)); XCTAssertNotNil(selection.cachedDetail(for: detail.id))
+        stars.resetForIdentityChange()
+        XCTAssertTrue(stars.starredIds.isEmpty); XCTAssertTrue(stars.counts.isEmpty)
+        XCTAssertNil(selection.cachedDetail(for: detail.id)); XCTAssertNil(selection.detail)
+        XCTAssertTrue(discovery.events.isEmpty)
+    }
+
+    func testOldAccountStarCompletionCannotRepopulateResetState() async {
+        let (api, _, _, stars, _, _, _) = makeStores()
+        api.handler = { request in
+            if request.url?.path == "/v1/auth/session" {
+                return (Data("{\"token\":\"heat_anonymous\"}".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            let result = "{\"eventId\":\"11111111-1111-3111-8111-111111111111\",\"starred\":true,\"starCount\":99}"
+            return (Data(result.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let event = UUID(uuidString: "11111111-1111-3111-8111-111111111111")!
+        let pending = Task { await stars.toggleStar(event) }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        stars.resetForIdentityChange()
+        await pending.value
+        XCTAssertFalse(stars.isStarred(event)); XCTAssertTrue(stars.inflight.isEmpty)
+        XCTAssertNil(stars.counts[event])
+    }
+}

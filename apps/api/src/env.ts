@@ -8,6 +8,7 @@ const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().positive().default(8787),
+    API_HOST: z.enum(["127.0.0.1", "0.0.0.0"]).default("0.0.0.0"),
     DATABASE_URL: z.string().min(1).optional(),
     // Optional provider keys stay server-side only; absent by default in V1.
     TICKETMASTER_API_KEY: z.string().optional(),
@@ -15,6 +16,14 @@ const envSchema = z
     PREDICTHQ_API_KEY: z.string().optional(),
     ROUTING_PROVIDER_KEY: z.string().optional(),
     ADMIN_TOKEN: z.string().optional(),
+    // Public event intelligence uses existing tables. Private analytics and
+    // server-to-server ingestion stay disabled until storage/account linkage is ready.
+    HEAT_INTELLIGENCE_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+    HEAT_INTELLIGENCE_CONNECTORS: z.string().max(100_000).optional(),
+    // Distinct from ingestion credentials. Only the server identity broker uses
+    // this restricted role; regular heat_api cannot provision memberships.
+    HEAT_IDENTITY_ISSUERS: z.string().max(100_000).optional(),
+    HEAT_IDENTITY_DATABASE_URL: z.string().min(1).optional(),
     // HEAT-C003 — optional shared cache; absent = single-node in-memory mode.
     REDIS_URL: z.string().optional(),
     // HEAT-C007 — injected by CI into images so /v1/health reports provenance.

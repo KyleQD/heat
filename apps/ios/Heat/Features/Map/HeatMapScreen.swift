@@ -12,6 +12,7 @@ struct HeatMapScreen: View {
     @EnvironmentObject private var routes: RouteStore
     @EnvironmentObject private var create: CreateStore
     @EnvironmentObject private var stars: StarStore
+    @EnvironmentObject private var intelligence: IntelligenceStore
 
     enum OverlayMode: Equatable {
         case explore
@@ -23,6 +24,8 @@ struct HeatMapScreen: View {
     @State private var overlayMode: OverlayMode = .explore
     @State private var showOfflineBanner = false
     @State private var showNearbyList = false
+    @State private var showLayers = false
+    @State private var latestViewport: ViewportRegion?
     @ObservedObject private var reachability = Reachability()
 
     /// Shared camera commands (also driven by deep links).
@@ -44,7 +47,13 @@ struct HeatMapScreen: View {
                 selection.select(eventId: eventId, source: .search)
             }
         }
+        .sheet(isPresented: $showLayers) {
+            IntelligenceLayersSheet()
+        }
         .onAppear(perform: initialSetup)
+        .onChange(of: intelligence.layer) { layer in
+            if layer == .events, let region = latestViewport { handleViewport(region) }
+        }
         .onChange(of: reachability.isOnline, perform: handleReachabilityChange)
         .onChange(of: env.pendingDeepLinkEventId, perform: handlePendingDeepLink)
         .onChange(of: selection.detail?.id, perform: handleDetailArrival)
@@ -55,8 +64,12 @@ struct HeatMapScreen: View {
     private var mapLayer: some View {
         MapCanvas(
             events: presentedEvents,
-            clusters: overlayMode == .explore ? discovery.clusters : [],
-            heatPoints: env.flags.map_heat_layer_enabled ? discovery.heatPoints : [],
+            clusters: overlayMode == .explore && intelligence.layer == .events ? discovery.clusters : [],
+            heatPoints: displayedHeatPoints,
+            heatTint: intelligence.layer == .events ? nil : intelligence.layer.tint,
+            intelligencePoints: intelligence.layer.requiresWorkspace ? intelligence.dataset?.points ?? [] : [],
+            selectedMarketId: intelligence.selectedPointId,
+            onSelectMarket: { id in intelligence.selectPoint(id); showLayers = true },
             routePolyline: routePolylineCoords,
             destination: routeDestination,
             isCreateMode: overlayMode == .createLocation,
@@ -84,18 +97,27 @@ struct HeatMapScreen: View {
     }
 
     private var showsLoadError: Bool {
+        guard intelligence.layer == .events else { return false }
         if case .failed = discovery.state { return true }
         return false
     }
 
     private var statusRow: some View {
         VStack(spacing: 6) {
-            if showOfflineBanner { OfflineBanner().padding(.horizontal, 14) }
+            if showOfflineBanner {
+                if intelligence.layer == .events { OfflineBanner().padding(.horizontal, 14) }
+                else {
+                    Label("You're offline. Reconnect to update this layer.", systemImage: "wifi.slash")
+                        .font(.caption).padding(10).background(.regularMaterial, in: Capsule())
+                }
+            }
             HStack(spacing: 8) {
-                stalePill
+                if intelligence.layer == .events { stalePill }
                 Spacer()
-                NearbyListButton { withAnimation { showNearbyList = true } }
-                HeatLegend().environmentObject(env)
+                if intelligence.layer == .events {
+                    NearbyListButton { withAnimation { showNearbyList = true } }
+                    HeatLegend().environmentObject(env)
+                }
             }
             .padding(.horizontal, 16)
             if env.locationService.phase == .denied || env.locationService.authorizationState == .denied {
@@ -112,11 +134,15 @@ struct HeatMapScreen: View {
 
     private func handleReachabilityChange(_ online: Bool) {
         showOfflineBanner = !online
-        if online { Task { await discovery.refresh() } }
+        if online {
+            intelligence.reload()
+            if intelligence.layer == .events { Task { await discovery.refresh() } }
+        }
     }
 
     private func handlePendingDeepLink(_ pending: UUID?) {
         guard let id = pending else { return }
+        intelligence.select(.events)
         withAnimation { overlayMode = .explore }
         selection.select(eventId: id, source: .search)
     }
@@ -155,8 +181,14 @@ struct HeatMapScreen: View {
 
     /// Starred mode (M8): de-emphasis server-side filter keeps geography.
     private var presentedEvents: [MapEvent] {
-        if overlayMode == .createLocation { return [] }
+        if overlayMode == .createLocation || intelligence.layer != .events { return [] }
         return discovery.events
+    }
+
+    private var displayedHeatPoints: [HeatPoint] {
+        guard overlayMode == .explore else { return [] }
+        if intelligence.layer != .events { return intelligence.dataset?.heatPoints ?? [] }
+        return env.flags.map_heat_layer_enabled ? discovery.heatPoints : []
     }
 
     private var routePolylineCoords: [Coordinate] {
@@ -180,7 +212,18 @@ struct HeatMapScreen: View {
                 withAnimation(.spring(response: 0.35)) { overlayMode = .search }
             }
             .accessibilityLabel("Search events and venues")
-            Spacer()
+            Button {
+                selection.clearSelection()
+                showLayers = true
+            } label: {
+                Image(systemName: "square.3.layers.3d")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(intelligence.layer.tint)
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .accessibilityLabel("Map layers, \(intelligence.layer.label) selected")
+            .disabled(overlayMode != .explore)
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -195,14 +238,16 @@ struct HeatMapScreen: View {
             case .explore:
                 Spacer()
                 floatingButtons
-                if isEmptyAndLoaded {
+                if intelligence.layer != .events {
+                    IntelligenceMapStatus { showLayers = true }
+                } else if isEmptyAndLoaded {
                     EmptyStateCard(
                         onTonight: { discovery.setWindow(.tonight) },
                         onExpand: expandSearchArea,
                         onCreate: beginCreateFromEmptyState
                     )
                 }
-                controlsBar
+                if intelligence.layer == .events { controlsBar }
             case .routePreview:
                 RoutePreviewPanel(onClose: closeRoute)
             case .createLocation:
@@ -326,7 +371,14 @@ struct HeatMapScreen: View {
             return   // no viewport fetches during create mode
         }
         lastKnownCenter = region.center
-        guard overlayMode != .search else { return }
+        latestViewport = region
+        if let viewport = IntelligenceViewport(
+            west: max(-180, region.west), south: max(-85, region.south),
+            east: min(180, region.east), north: min(85, region.north),
+            zoom: min(22, max(0, region.zoom))) {
+            intelligence.viewportChanged(viewport)
+        } else { intelligence.viewportUnavailable() }
+        guard overlayMode != .search, intelligence.layer == .events else { return }
         // R2-001 — the store retains geometry only and joins CURRENT filter
         // state at fetch time, so stationary filter changes always re-query.
         discovery.viewportChanged(DiscoveryStore.ViewportGeometry(
@@ -347,6 +399,7 @@ struct HeatMapScreen: View {
     }
 
     private func handleSearchSelection(_ item: SearchItem) {
+        intelligence.select(.events)
         withAnimation { overlayMode = .explore }
         switch item {
         case .event(let eventId, _, _, _, _, _, _):
@@ -403,6 +456,7 @@ struct HeatMapScreen: View {
 
     private func beginCreate(source: String = "plus_button") {
         guard env.flags.native_event_creation_enabled else { return }
+        intelligence.select(.events)
         selection.clearSelection()
         routes.close()
         create.begin(source: source)

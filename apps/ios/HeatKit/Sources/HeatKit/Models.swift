@@ -114,7 +114,7 @@ public struct MapEvent: Identifiable, Codable, Hashable, Sendable {
     public let title: String
     public let lat: Double
     public let lng: Double
-    public let startsAt: Date
+    public let startsAt: Date?
     public let endsAt: Date?
     public let status: EventStatus
     public let category: EventCategory
@@ -127,6 +127,21 @@ public struct MapEvent: Identifiable, Codable, Hashable, Sendable {
     public let starred: Bool?
     public let markerPriority: Double
     public let verificationLevel: VerificationLevel
+    public let localDate: String?
+    public let startsAtPrecision: String?
+    public let timezone: String?
+
+    public init(id: UUID, title: String, lat: Double, lng: Double, startsAt: Date?, endsAt: Date?,
+                status: EventStatus, category: EventCategory, venueName: String?, heatScore: Double,
+                confidence: ConfidenceLabel, trend: TrendLabel, starCount: Int, starred: Bool?,
+                markerPriority: Double, verificationLevel: VerificationLevel,
+                localDate: String? = nil, startsAtPrecision: String? = nil, timezone: String? = nil) {
+        self.id = id; self.title = title; self.lat = lat; self.lng = lng; self.startsAt = startsAt; self.endsAt = endsAt
+        self.status = status; self.category = category; self.venueName = venueName; self.heatScore = heatScore
+        self.confidence = confidence; self.trend = trend; self.starCount = starCount; self.starred = starred
+        self.markerPriority = markerPriority; self.verificationLevel = verificationLevel
+        self.localDate = localDate; self.startsAtPrecision = startsAtPrecision; self.timezone = timezone
+    }
 }
 
 public struct HeatPoint: Codable, Hashable, Sendable {
@@ -134,6 +149,10 @@ public struct HeatPoint: Codable, Hashable, Sendable {
     public let lng: Double
     /// Visual weight 0..1 — server-owned transform f(HEAT)×g(significance).
     public let weight: Double
+
+    public init(lat: Double, lng: Double, weight: Double) {
+        self.lat = lat; self.lng = lng; self.weight = weight
+    }
 }
 
 public struct ClusterPoint: Codable, Hashable, Sendable {
@@ -190,9 +209,10 @@ public struct EventDetail: Identifiable, Codable, Equatable, Sendable {
     public let venue: VenueSummary?
     public let location: Coordinate
     public let timezone: String
-    public let startsAt: Date
+    public let startsAt: Date?
     public let endsAt: Date?
     public let startsAtPrecision: String
+    public let localDate: String?
     public let priceMin: Double?
     public let priceMax: Double?
     public let currency: String?

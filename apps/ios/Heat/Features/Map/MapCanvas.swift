@@ -51,6 +51,10 @@ struct MapCanvas: View {
     var events: [MapEvent]
     var clusters: [ClusterPoint]
     var heatPoints: [HeatPoint]
+    var heatTint: Color? = nil
+    var intelligencePoints: [IntelligencePoint] = []
+    var selectedMarketId: String? = nil
+    var onSelectMarket: (String) -> Void = { _ in }
     var routePolyline: [Coordinate]
     var destination: Coordinate?
     var isCreateMode: Bool
@@ -70,6 +74,10 @@ struct MapCanvas: View {
             events: events,
             clusters: clusters,
             heatPoints: heatPoints,
+            heatTint: heatTint,
+            intelligencePoints: intelligencePoints,
+            selectedMarketId: selectedMarketId,
+            onSelectMarket: onSelectMarket,
             routePolyline: routePolyline,
             destination: destination,
             isCreateMode: isCreateMode,
@@ -95,6 +103,10 @@ struct MKMapViewRepresentable: UIViewRepresentable {
     let events: [MapEvent]
     let clusters: [ClusterPoint]
     let heatPoints: [HeatPoint]
+    let heatTint: Color?
+    let intelligencePoints: [IntelligencePoint]
+    let selectedMarketId: String?
+    let onSelectMarket: (String) -> Void
     let routePolyline: [Coordinate]
     let destination: Coordinate?
     let isCreateMode: Bool
@@ -137,6 +149,9 @@ struct MKMapViewRepresentable: UIViewRepresentable {
         context.coordinator.sync(events: events,
                                  clusters: clusters,
                                  heatPoints: heatPoints,
+                                 heatTint: heatTint.map { UIColor($0) },
+                                 intelligencePoints: intelligencePoints,
+                                 selectedMarketId: selectedMarketId,
                                  polyline: routePolyline,
                                  destination: destination,
                                  pin: pinCoordinate,
@@ -172,19 +187,24 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
 
     // MARK: Syncing overlays/annotations (batched, diffed by id)
 
-    func sync(events: [MapEvent], clusters: [ClusterPoint], heatPoints: [HeatPoint],
+    func sync(events: [MapEvent], clusters: [ClusterPoint], heatPoints: [HeatPoint], heatTint: UIColor?,
+              intelligencePoints: [IntelligencePoint], selectedMarketId: String?,
               polyline: [Coordinate], destination: Coordinate?, pin: Coordinate?,
               selectedId: UUID?, starredIds: Set<UUID>) {
         guard let map = mapView ?? lastMap else { return }
 
         // Heat overlay layer (L1): throttled updates per perf budget.
-        syncHeat(heatPoints, on: map)
+        syncHeat(heatPoints, tint: heatTint, on: map)
 
         // Event + cluster annotations (L2/L3).
         var next: [String: MKAnnotation] = [:]
         for e in events {
             next["event-\(e.id.uuidString)"] = EventAnnotation(event: e,
                                                                starred: starredIds.contains(e.id))
+        }
+        for point in intelligencePoints where point.lat.isFinite && point.lng.isFinite
+            && (-85...85).contains(point.lat) && (-180...180).contains(point.lng) {
+            next["market-\(point.id)"] = IntelligenceMarketAnnotation(point: point, tint: heatTint ?? .systemOrange, selected: point.id == selectedMarketId)
         }
         for c in clusters {
             next["cluster-\(c.hashValue)"] = ClusterAnnotation(cluster: c)
@@ -218,6 +238,7 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
 
     private func key(for annotation: MKAnnotation) -> String {
         switch annotation {
+        case let p as IntelligenceMarketAnnotation: return "market-\(p.point.id)"
         case let e as EventAnnotation: return "event-\(e.id.uuidString)"
         case let c as ClusterAnnotation: return "cluster-\(c.cluster.hashValue)"
         case _ as CreatePinAnnotation: return "create-pin"
@@ -227,6 +248,8 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
 
     private func isDifferent(_ old: MKAnnotation, _ new: MKAnnotation) -> Bool {
         switch (old, new) {
+        case (let a as IntelligenceMarketAnnotation, let b as IntelligenceMarketAnnotation):
+            return a.point != b.point || a.selected != b.selected || a.tint != b.tint
         case (let a as EventAnnotation, let b as EventAnnotation):
             return a.event != b.event || a.starred != b.starred
         case (let a as ClusterAnnotation, let b as ClusterAnnotation):
@@ -236,21 +259,29 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
     }
 
     private var heatOverlays: [MKOverlay] = []
-    private var lastHeatSync = Date.distantPast
+    private var lastHeatPoints: [HeatPoint] = []
+    private var lastHeatTint: UIColor?
+    private var lastHeatZoom: Int?
     private var routeOverlays: [MKOverlay] = []
 
-    /// Heat layer refreshes are throttled (perf budget §1.10).
-    private func syncHeat(_ points: [HeatPoint], on map: MKMapView) {
-        let now = Date()
-        guard now.timeIntervalSince(lastHeatSync) > 0.8 else { return }
-        lastHeatSync = now
-        map.removeOverlays(heatOverlays)
+    /// Diffing avoids redundant work while clearing private data immediately
+    /// on a layer/workspace change. A time throttle must not keep old overlays.
+    private func syncHeat(_ points: [HeatPoint], tint: UIColor?, on map: MKMapView) {
         let zoomBand = currentZoomBand(map)
-        let radiusBase: CLLocationDistance = zoomBand >= 15 ? 160 : zoomBand >= 13 ? 320 : 520
+        guard points != lastHeatPoints || tint != lastHeatTint || zoomBand != lastHeatZoom else { return }
+        lastHeatPoints = points
+        lastHeatTint = tint
+        lastHeatZoom = zoomBand
+        map.removeOverlays(heatOverlays)
+        // Intelligence coordinates represent whole markets, not a person's
+        // precise position. Give those aggregates a city-scale visual footprint.
+        let radiusBase: CLLocationDistance = tint == nil
+            ? (zoomBand >= 15 ? 160 : zoomBand >= 13 ? 320 : 520)
+            : (zoomBand >= 12 ? 6500 : zoomBand >= 8 ? 14000 : 45000)
         heatOverlays = points.map { point in
             HeatCircleOverlay(center: CLLocationCoordinate2D(latitude: point.lat, longitude: point.lng),
                               radius: radiusBase + radiusBase * point.weight,
-                              weight: point.weight)
+                              weight: point.weight, tint: tint)
         }
         map.addOverlays(heatOverlays)
     }
@@ -328,6 +359,19 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
 
     func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
         if annotation is MKUserLocation { return nil }
+        if let market = annotation as? IntelligenceMarketAnnotation {
+            let id = "intelligence-market"
+            let view = (mapView.dequeueReusableAnnotationView(withIdentifier: id) as? MKMarkerAnnotationView)
+                ?? MKMarkerAnnotationView(annotation: market, reuseIdentifier: id)
+            view.annotation = market; view.canShowCallout = false; view.clusteringIdentifier = nil
+            view.markerTintColor = market.point.value == nil || market.point.value == 0 ? .systemGray : market.tint
+            view.glyphImage = UIImage(systemName: market.selected ? "checkmark" : "chart.bar.fill")
+            view.displayPriority = market.selected ? .required : .defaultHigh
+            view.titleVisibility = .visible
+            view.accessibilityLabel = "\(market.point.label), \(market.point.value.map { String($0) } ?? "unavailable") \(market.point.unit)"
+            view.accessibilityHint = "Show market evidence and planning actions"
+            return view
+        }
         if let eventAnn = annotation as? EventAnnotation {
             let id = "event-marker"
             let view = (mapView.dequeueReusableAnnotationView(withIdentifier: id) as? EventMarkerView)
@@ -370,6 +414,8 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
     func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
         mapView.deselectAnnotation(view.annotation, animated: false)
         switch view.annotation {
+        case let market as IntelligenceMarketAnnotation:
+            parent?.onSelectMarket(market.point.id)
         case let eventAnn as EventAnnotation:
             parent?.onSelectEvent(eventAnn.id)
         case let clusterAnn as ClusterAnnotation:
@@ -424,4 +470,14 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
                                                center: Coordinate(lat: region.center.latitude,
                                                                   lng: region.center.longitude)))
     }
+}
+
+
+private final class IntelligenceMarketAnnotation: NSObject, MKAnnotation {
+    let point: IntelligencePoint
+    let tint: UIColor
+    let selected: Bool
+    var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: point.lat, longitude: point.lng) }
+    var title: String? { point.label }
+    init(point: IntelligencePoint, tint: UIColor, selected: Bool) { self.point = point; self.tint = tint; self.selected = selected; super.init() }
 }

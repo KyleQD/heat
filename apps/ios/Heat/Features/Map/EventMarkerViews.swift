@@ -208,11 +208,13 @@ final class HeatCircleOverlay: NSObject, MKOverlay {
     let coordinate: CLLocationCoordinate2D
     let radius: CLLocationDistance
     let weight: Double
+    let tint: UIColor?
 
-    init(center: CLLocationCoordinate2D, radius: CLLocationDistance, weight: Double) {
+    init(center: CLLocationCoordinate2D, radius: CLLocationDistance, weight: Double, tint: UIColor? = nil) {
         self.coordinate = center
         self.radius = radius
         self.weight = weight
+        self.tint = tint
     }
 
     var boundingMapRect: MKMapRect {
@@ -248,7 +250,7 @@ final class HeatCircleRenderer: MKOverlayRenderer {
         defer { context.restoreGState() }
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let base = UIColor(Color.heatColor(score: overlay_.weight * 100))
+        let base = overlay_.tint ?? UIColor(Color.heatColor(score: overlay_.weight * 100))
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         base.getRed(&r, green: &g, blue: &b, alpha: &a)
 

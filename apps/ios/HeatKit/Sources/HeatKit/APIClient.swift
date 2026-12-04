@@ -16,6 +16,17 @@ public enum HEATErrorCode: String, Sendable {
     case locationRequired = "LOCATION_REQUIRED"
     case idempotencyConflict = "IDEMPOTENCY_CONFLICT"
     case internalError = "INTERNAL_ERROR"
+    case workspaceAccessDenied = "WORKSPACE_ACCESS_DENIED"
+    case intelligenceDisabled = "INTELLIGENCE_DISABLED"
+    case intelligenceNotReady = "INTELLIGENCE_NOT_READY"
+    case connectionRequired = "CONNECTION_REQUIRED"
+    case workspaceRequired = "WORKSPACE_REQUIRED"
+    case queryTooBroad = "QUERY_TOO_BROAD"
+    case viewportTooBroad = "VIEWPORT_TOO_BROAD"
+    case invalidViewport = "INVALID_VIEWPORT"
+    case connectorRevoked = "CONNECTOR_REVOKED"
+    case subjectTypeRequired = "SUBJECT_TYPE_REQUIRED"
+    case timeout = "TIMEOUT"
     // Client-side synthesized codes
     case networkOffline
     case decodingFailed
@@ -37,6 +48,34 @@ public struct HEATError: Error, Equatable, Sendable {
 
     public static func == (lhs: HEATError, rhs: HEATError) -> Bool {
         lhs.code == rhs.code && lhs.message == rhs.message && lhs.requestId == rhs.requestId
+    }
+}
+
+public enum HEATRecoveryAction: String, Sendable {
+    case signIn, chooseWorkspace, connect, narrowQuery, wait, retry, checkConnection
+}
+extension HEATError {
+    public var recoveryAction: HEATRecoveryAction {
+        switch code {
+        case .authRequired: return .signIn
+        case .forbidden, .workspaceAccessDenied, .workspaceRequired, .subjectTypeRequired: return .chooseWorkspace
+        case .connectionRequired, .intelligenceDisabled, .intelligenceNotReady, .connectorRevoked: return .connect
+        case .queryTooBroad, .invalidRequest, .viewportTooBroad, .invalidViewport: return .narrowQuery
+        case .rateLimited: return .wait
+        case .networkOffline: return .checkConnection
+        default: return .retry
+        }
+    }
+    public var recoveryMessage: String {
+        switch recoveryAction {
+        case .signIn: return "Sign in with your Flow account to continue."
+        case .chooseWorkspace: return "Choose a workspace your account can access."
+        case .connect: return "Review your workspace connection and data-source setup."
+        case .narrowQuery: return "Zoom in to a smaller area, choose a specific subject, or shorten the period."
+        case .wait: return "Wait before refreshing this map again."
+        case .checkConnection: return "Check your connection, then try again."
+        case .retry: return code == .timeout ? "The request took too long. Please try again." : "This request could not complete. Please try again."
+        }
     }
 }
 
@@ -127,6 +166,34 @@ public final class APIClient: @unchecked Sendable {
     }
 
     public var currentToken: String? { tokens.load() }
+    public func clearSession() { tokens.clear() }
+    public func logoutIdentity(token: String? = nil) async throws {
+        guard let token = token ?? tokens.load() else { return }
+        _ = try await rawRequest("POST", url: baseURL.appendingPathComponent("/v1/identity/logout"),
+            extraHeaders: ["Authorization": "Bearer \(token)"])
+    }
+
+    public struct IdentitySession: Decodable, Sendable {
+        public let token: String, userId: String
+        public let expiresAt: Date
+    }
+    /// Exchanges a one-time PKCE code. Session tokens never travel in callback URLs.
+    public func completeIdentityAuthorization(code: String, verifier: String) async throws -> IdentitySession {
+        guard code.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+              verifier.range(of: "^[A-Za-z0-9._~-]{43,128}$", options: .regularExpression) != nil else {
+            throw HEATError(code: .invalidRequest, message: "Invalid sign-in response")
+        }
+        struct Payload: Encodable { let code: String; let verifier: String; let clientId = "heat-ios"; let redirectUri = "heat://connect" }
+        let data = try await request("POST", path: "/v1/identity/token", body: Payload(code: code, verifier: verifier))
+        let value = try decode(IdentitySession.self, from: data)
+        guard value.token.range(of: "^heat_[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+              UUID(uuidString: value.userId) != nil, value.expiresAt > Date(), value.expiresAt <= Date().addingTimeInterval(3605) else {
+            throw HEATError(code: .decodingFailed, message: "Invalid sign-in response")
+        }
+        try Task.checkCancellation()
+        tokens.save(value.token)
+        return value
+    }
 
     // -- Auth-on-action: anonymous session minted lazily at first write. ----
 
@@ -135,6 +202,8 @@ public final class APIClient: @unchecked Sendable {
         struct SessionResponse: Decodable { let token: String }
         let data = try await request("POST", path: "/v1/auth/session")
         let parsed = try decode(SessionResponse.self, from: data)
+        // A verified sign-in may have completed while anonymous auth was in flight.
+        if let current = tokens.load() { return current }
         tokens.save(parsed.token)
         return parsed.token
     }
@@ -208,6 +277,42 @@ public final class APIClient: @unchecked Sendable {
         if q.includeStarredState { items.append("includeStarredState=true") }
         let url = baseURL.appendingPathComponent("/v1/map/events?\(items.joined(separator: "&"))")
         let data = try await request("GET", url: url)
+        return try decode(data)
+    }
+
+    // -- Shared intelligence (Flow / Tourify / HEAT) -------------------------
+
+    public func intelligenceMap(layer: IntelligenceLayer, period: IntelligencePeriod,
+                                viewport: IntelligenceViewport, workspaceId: UUID? = nil,
+                                subjectId: String? = nil, subjectType: IntelligenceSubjectType? = nil) async throws -> IntelligenceDataset {
+        if layer.requiresWorkspace && (workspaceId == nil || tokens.load() == nil) {
+            throw HEATError(code: .authRequired, message: "Connect a workspace to view this layer.")
+        }
+        if (subjectId != nil && subjectType == nil)
+            || (layer.requiresWorkspace && subjectType == nil)
+            || (layer == .events && (workspaceId != nil || subjectId != nil || subjectType != nil)) {
+            throw HEATError(code: .invalidRequest, message: "Invalid workspace or subject filter")
+        }
+        if let subjectId, (subjectId.count > 128
+            || subjectId.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]*$", options: .regularExpression) == nil) {
+            throw HEATError(code: .invalidRequest, message: "Invalid subject identifier")
+        }
+        guard var url = URLComponents(url: baseURL.appendingPathComponent("v1/intelligence/map"),
+                                     resolvingAgainstBaseURL: false) else {
+            throw HEATError(code: .invalidRequest, message: "Invalid API URL")
+        }
+        // URLQueryItem prevents subject identifiers from injecting query fields.
+        url.queryItems = [
+            URLQueryItem(name: "layer", value: layer.rawValue),
+            URLQueryItem(name: "period", value: period.rawValue),
+            URLQueryItem(name: "bbox", value: viewport.bbox),
+            URLQueryItem(name: "zoom", value: String(viewport.zoom)),
+        ]
+        if let workspaceId { url.queryItems?.append(URLQueryItem(name: "workspaceId", value: workspaceId.uuidString)) }
+        if let subjectId, !subjectId.isEmpty { url.queryItems?.append(URLQueryItem(name: "subjectId", value: subjectId)) }
+        if let subjectType { url.queryItems?.append(URLQueryItem(name: "subjectType", value: subjectType.rawValue)) }
+        guard let resolved = url.url else { throw HEATError(code: .invalidRequest, message: "Invalid map query") }
+        let data = try await rawRequest("GET", url: resolved, authenticated: layer.requiresWorkspace)
         return try decode(data)
     }
 
@@ -391,7 +496,7 @@ public final class APIClient: @unchecked Sendable {
             req.httpBody = data
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        if authenticated || tokens.load() != nil {
+        if req.value(forHTTPHeaderField: "Authorization") == nil && (authenticated || tokens.load() != nil) {
             if let t = tokens.load() {
                 req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
             }
@@ -412,7 +517,8 @@ public final class APIClient: @unchecked Sendable {
             } catch let err as HEATError {
                 throw err
             } catch {
-                throw HEATError(code: .networkOffline, message: error.localizedDescription)
+                let code: HEATErrorCode = (error as? URLError)?.code == .timedOut ? .timeout : .networkOffline
+                throw HEATError(code: code, message: code == .timeout ? "Request timed out" : "Network connection unavailable")
             }
         }
 
@@ -420,7 +526,8 @@ public final class APIClient: @unchecked Sendable {
 
         // Duplicate guard carries candidates in the 409 envelope (P3-009).
         if response.statusCode == 409,
-           let env = try? decoder.decode(DuplicateGuardEnvelope.self, from: data) {
+           let env = try? decoder.decode(DuplicateGuardEnvelope.self, from: data),
+           env.error.code == HEATErrorCode.duplicateEventLikely.rawValue {
             throw HEATError(code: HEATErrorCode(rawValue: env.error.code) ?? .duplicateEventLikely,
                             message: env.error.message ?? "Duplicate event likely",
                             requestId: env.error.requestId,

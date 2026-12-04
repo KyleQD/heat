@@ -12,106 +12,74 @@
  * error summary) — the ops contract in doc 05 §C010. Jobs skip rather than
  * overlap: each spec tracks its own in-flight promise.
  */
-import crypto from "node:crypto";
 import { loadEnv } from "./env.js";
 import { getPool, closePool } from "./db/pool.js";
-import type { Queryable } from "./db/pool.js";
 import { orchestrateTicketmasterIngestion } from "./modules/ingestion/orchestrator.js";
-
-type PgPool = Queryable & { connect: unknown };
-
-interface JobResult {
-  processed: number;
-  failed?: number;
-}
-
-interface JobSpec {
-  name: string;
-  intervalMs: number;
-  /** Stagger the first run so boot never thundering-herds the DB. */
-  initialDelayMs: number;
-  run: (db: Queryable) => Promise<JobResult | "skipped">;
-}
-
-async function executeJob(db: PgPool, spec: JobSpec): Promise<void> {
-  const runId = crypto.randomUUID();
-  await db.query(
-    `INSERT INTO job_runs (id, job_name) VALUES ($1,$2)`,
-    [runId, spec.name],
-  ).catch(() => undefined);
-
-  try {
-    const result = await spec.run(db);
-    if (result === "skipped") {
-      await db.query(
-        `UPDATE job_runs SET status='skipped', finished_at=now() WHERE id=$1`,
-        [runId],
-      );
-      console.log(`[worker] ${spec.name}: skipped`);
-      return;
-    }
-    await db.query(
-      `UPDATE job_runs SET status='success', finished_at=now(),
-         processed=$2, failed=$3
-       WHERE id=$1`,
-      [runId, result.processed, result.failed ?? 0],
-    );
-    console.log(`[worker] ${spec.name}: ok (${result.processed} processed, ${result.failed ?? 0} failed)`);
-  } catch (err) {
-    const detail = (err as Error).message.slice(0, 500);
-    console.error(`[worker] ${spec.name} FAILED: ${detail}`);
-    await db.query(
-      `UPDATE job_runs SET status='failed', finished_at=now(), error_summary=$2
-       WHERE id=$1`,
-      [runId, detail],
-    ).catch(() => undefined);
-  }
-}
-
-function schedule(db: PgPool, spec: JobSpec): void {
-  let inFlight = false;
-  const tick = async () => {
-    if (inFlight) return; // never overlap a job with itself
-    inFlight = true;
-    try {
-      await executeJob(db, spec);
-    } finally {
-      inFlight = false;
-    }
-  };
-  setTimeout(() => {
-    void tick();
-    setInterval(() => void tick(), spec.intervalMs);
-  }, spec.initialDelayMs).unref();
-}
+import {
+  connectSharedCache,
+  type SharedCacheClient,
+} from "./lib/sharedCache.js";
+import { MapResponseCache } from "./modules/map/mapCache.js";
+import { refreshEventHeatModel } from "./modules/heat/engine.js";
+import {
+  executeJob,
+  parseWorkerCommand,
+  scheduleWorkerJobs,
+  type WorkerJob,
+} from "./workerRuntime.js";
 
 // Exposed for operational tests / one-shot manual runs.
 export { executeJob, JOBS };
 
 const HOUR = 3_600_000;
 
-const iso = (d: Date) => d.toISOString();
+let providerCacheClient: Promise<SharedCacheClient | null> | null = null;
+async function invalidateProviderMapViews(): Promise<void> {
+  // The worker and API replicas share this epoch when Redis is configured.
+  // Without a shared cache, API responses retain their bounded 15–60s TTL.
+  if (!process.env.REDIS_URL) return;
+  providerCacheClient ??= connectSharedCache(process.env.REDIS_URL);
+  const shared = await providerCacheClient;
+  if (shared) await new MapResponseCache(Date.now, shared).invalidateAll();
+}
 
 /** HEAT-D005 — real transport with status-code propagation so the adapter's
  * retry/backoff can distinguish 429/quota from transient 5xx. */
-const httpTransport = async (url: string): Promise<unknown> => {
-  const res = await fetch(url);
+const httpTransport = async (
+  url: string,
+  signal: AbortSignal,
+): Promise<unknown> => {
+  const res = await fetch(url, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+  });
   if (!res.ok) {
-    const err = new Error(`ticketmaster ${res.status}`) as Error & { statusCode?: number };
+    const err = new Error(`ticketmaster ${res.status}`) as Error & {
+      statusCode?: number;
+    };
     err.statusCode = res.status;
     throw err;
   }
   return res.json();
 };
 
-const JOBS: JobSpec[] = [
+const JOBS: WorkerJob[] = [
+  {
+    name: "heat_model_refresh",
+    intervalMs: 5 * 60_000,
+    initialDelayMs: 5_000,
+    run: async (db, context) => {
+      const result = await refreshEventHeatModel(db, 200, context.signal);
+      if (result.processed > 0) await invalidateProviderMapViews();
+      return result;
+    },
+  },
   {
     // HEAT-D007 — tier 1: the imminent window (next 72h) is what users see
     // NOW; it refreshes every 6h so cancellations propagate fast.
     name: "provider_refresh_imminent",
     intervalMs: 6 * HOUR,
     initialDelayMs: 30_000,
-    run: async (db) => {
+    run: async (db, context) => {
       const flags = await db.query<{ key: string; enabled: boolean }>(
         "SELECT key, enabled FROM feature_flag_overrides WHERE key='ticketmaster_enabled'",
       );
@@ -120,8 +88,13 @@ const JOBS: JobSpec[] = [
       if (!apiKey) return "skipped";
       const outcome = await orchestrateTicketmasterIngestion(db, {
         apiKey,
-        transport: httpTransport,
-        timeWindow: { start: new Date(), end: new Date(Date.now() + 72 * HOUR) },
+        transport: (url) => httpTransport(url, context.signal),
+        signal: context.signal,
+        timeWindow: {
+          start: new Date(),
+          end: new Date(Date.now() + 72 * HOUR),
+        },
+        onCanonicalChange: invalidateProviderMapViews,
       });
       return { processed: outcome.received, failed: outcome.failed };
     },
@@ -132,7 +105,7 @@ const JOBS: JobSpec[] = [
     name: "provider_refresh_horizon",
     intervalMs: 7 * 24 * HOUR,
     initialDelayMs: 10 * 60_000,
-    run: async (db) => {
+    run: async (db, context) => {
       const flags = await db.query<{ key: string; enabled: boolean }>(
         "SELECT key, enabled FROM feature_flag_overrides WHERE key='ticketmaster_enabled'",
       );
@@ -141,8 +114,13 @@ const JOBS: JobSpec[] = [
       if (!apiKey) return "skipped";
       const outcome = await orchestrateTicketmasterIngestion(db, {
         apiKey,
-        transport: httpTransport,
-        timeWindow: { start: new Date(Date.now() + 72 * HOUR), end: new Date(Date.now() + 30 * 24 * HOUR) },
+        transport: (url) => httpTransport(url, context.signal),
+        signal: context.signal,
+        timeWindow: {
+          start: new Date(Date.now() + 72 * HOUR),
+          end: new Date(Date.now() + 30 * 24 * HOUR),
+        },
+        onCanonicalChange: invalidateProviderMapViews,
       });
       return { processed: outcome.received, failed: outcome.failed };
     },
@@ -200,23 +178,118 @@ const JOBS: JobSpec[] = [
 ];
 
 export function startWorker(env = loadEnv()): { stop: () => Promise<void> } {
-  const db = getPool({ ...env }) as PgPool;
-  for (const spec of JOBS) schedule(db, spec);
+  const db = getPool({ ...env });
+  const scheduler = scheduleWorkerJobs(db, JOBS);
   console.log(`[worker] started: ${JOBS.map((j) => j.name).join(", ")}`);
   return {
     stop: async () => {
+      await scheduler.stop();
+      const shared = await providerCacheClient;
+      await shared?.quit?.().catch(() => undefined);
       await closePool();
     },
   };
 }
 
-// Run directly (`tsx src/worker.ts`), not when imported by tests.
-if (process.argv[1]?.endsWith("worker.ts")) {
-  const worker = startWorker();
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, async () => {
-      await worker.stop();
-      process.exit(0);
-    });
+const HELP =
+  "Usage: worker.ts [--list | --once JOB [--timeout-ms 1000..300000]]";
+
+export async function runWorkerCommand(
+  args: readonly string[],
+): Promise<number> {
+  let command;
+  try {
+    command = parseWorkerCommand(args, JOBS);
+  } catch {
+    console.error(HELP);
+    return 2;
   }
+  if (command.mode === "help") {
+    console.log(HELP);
+    return 0;
+  }
+  if (command.mode === "list") {
+    console.log(JSON.stringify({ jobs: JOBS.map((job) => job.name) }));
+    return 0;
+  }
+  const env = loadEnv();
+  if (command.mode === "once") {
+    const controller = new AbortController();
+    const abort = () => controller.abort(new Error("Worker interrupted"));
+    process.once("SIGTERM", abort);
+    process.once("SIGINT", abort);
+    const timeout = setTimeout(
+      () => controller.abort(new Error("Worker deadline exceeded")),
+      command.timeoutMs,
+    );
+    // A stuck driver or provider cannot make a deployment probe unbounded.
+    const hardDeadline = setTimeout(() => {
+      console.error(
+        JSON.stringify({
+          status: "failed",
+          errorCode: "WORKER_DEADLINE_EXCEEDED",
+        }),
+      );
+      process.exit(124);
+    }, command.timeoutMs + 10_000);
+    try {
+      const outcome = await executeJob(
+        getPool(env),
+        JOBS.find((job) => job.name === command.job)!,
+        { signal: controller.signal },
+      );
+      return outcome.status === "success" && outcome.recorded ? 0 : 1;
+    } finally {
+      clearTimeout(timeout);
+      process.removeListener("SIGTERM", abort);
+      process.removeListener("SIGINT", abort);
+      const shared = await providerCacheClient;
+      await shared?.quit?.().catch(() => undefined);
+      await closePool();
+      clearTimeout(hardDeadline);
+    }
+  }
+  const worker = startWorker(env);
+  return new Promise<number>((resolve) => {
+    let stopping = false;
+    const shutdown = async () => {
+      if (stopping) return;
+      stopping = true;
+      const deadline = setTimeout(() => {
+        console.error(
+          JSON.stringify({
+            status: "failed",
+            errorCode: "WORKER_SHUTDOWN_TIMEOUT",
+          }),
+        );
+        process.exit(1);
+      }, 30_000);
+      try {
+        await worker.stop();
+        resolve(0);
+      } catch {
+        resolve(1);
+      } finally {
+        clearTimeout(deadline);
+        process.removeListener("SIGTERM", shutdown);
+        process.removeListener("SIGINT", shutdown);
+      }
+    };
+    process.once("SIGTERM", shutdown);
+    process.once("SIGINT", shutdown);
+  });
+}
+
+// Importing the jobs for tests never starts a process or opens a connection.
+if (process.argv[1]?.endsWith("worker.ts")) {
+  void runWorkerCommand(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch(() => {
+      console.error(
+        JSON.stringify({ status: "failed", errorCode: "WORKER_START_FAILED" }),
+      );
+      process.exitCode = 1;
+    });
 }

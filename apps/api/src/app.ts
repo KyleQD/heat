@@ -23,10 +23,13 @@ import { registerStarRoutes } from "./modules/stars/stars.routes.js";
 import { registerRoutingRoutes } from "./modules/routing/routing.routes.js";
 import { registerNativeEventRoutes } from "./modules/native-events/nativeEvents.routes.js";
 import { registerSearchRoutes } from "./modules/search/search.routes.js";
+import { registerIntelligenceRoutes } from "./modules/intelligence/intelligence.routes.js";
+import { registerIdentityRoutes } from "./modules/identity/identity.routes.js";
 
 export interface HttpErrorShape {
   statusCode?: number;
   code?: string;
+  recoveryAction?: string;
 }
 
 declare module "fastify" {
@@ -39,7 +42,7 @@ declare module "fastify" {
 }
 
 /** Routes that never need session resolution. */
-const PUBLIC_PATH_PREFIXES = ["/v1/health", "/v1/ready", "/v1/config", "/v1/metrics"];
+const PUBLIC_PATH_PREFIXES = ["/v1/health", "/v1/ready", "/v1/config", "/v1/metrics", "/v1/intelligence/layers", "/v1/intelligence/ingest", "/v1/intelligence/connector/", "/v1/identity/session", "/v1/identity/authorize", "/v1/identity/token", "/v1/identity/revoke"];
 
 export async function buildApp(envOverride?: Partial<Env>): Promise<FastifyInstance> {
   const env = { ...loadEnv(), ...envOverride };
@@ -51,6 +54,9 @@ export async function buildApp(envOverride?: Partial<Env>): Promise<FastifyInsta
           "req.headers.authorization",
           "req.headers['x-heat-session']",
           "req.headers.cookie",
+          "req.body.assertion",
+          "req.body.verifier",
+          "req.body.code",
         ],
         censor: "[REDACTED]",
       },
@@ -142,7 +148,8 @@ export async function buildApp(envOverride?: Partial<Env>): Promise<FastifyInsta
     }
     if (shaped.statusCode != null && shaped.code != null) {
       return reply.status(shaped.statusCode).send({
-        error: { code: shaped.code, message: err.message, requestId: req.id },
+        error: { code: shaped.code, message: err.message, requestId: req.id,
+          ...(shaped.recoveryAction ? { recoveryAction: shaped.recoveryAction } : {}) },
       });
     }
     if (err.validation != null || Array.isArray((err as { issues?: unknown[] }).issues)) {
@@ -164,6 +171,8 @@ export async function buildApp(envOverride?: Partial<Env>): Promise<FastifyInsta
   registerRoutingRoutes(app, db);
   registerNativeEventRoutes(app, db);
   registerSearchRoutes(app, db);
+  registerIntelligenceRoutes(app, db, env);
+  registerIdentityRoutes(app, db, env);
 
   // -- Housekeeping ----------------------------------------------------------
   // Expired/revoked sessions otherwise accumulate forever.

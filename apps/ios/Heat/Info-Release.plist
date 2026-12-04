@@ -29,6 +29,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>HEAT_FLOW_CONNECT_URL</key>
+	<string>$(HEAT_FLOW_CONNECT_URL)</string>
 	<key>HEAT_API_BASE_URL</key>
 	<string>https://api.heatapp.dev</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

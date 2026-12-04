@@ -37,7 +37,7 @@ export function attendanceDisplayText(
       return `${formatCompactCount(low)}–${formatCompactCount(high)} expected (organizer)`;
     case "pre_event_forecast":
     case "intent_adjusted_forecast":
-      return `~${formatCompactCount(low)}–${formatCompactCount(high)} expected`;
+      return `Planning scenario ~${formatCompactCount(low)}–${formatCompactCount(high)} (uncalibrated)`;
     case "unknown":
       return null;
   }

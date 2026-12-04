@@ -96,6 +96,7 @@ public final class SessionStore: ObservableObject {
         defer { pendingAction = nil }
         return pendingAction
     }
+    public func refreshSessionState() { isAnonymousSessionActive = api.currentToken != nil }
 }
 
 // MARK: - Discovery store (viewport + filters + lifecycle)
@@ -139,6 +140,7 @@ public final class DiscoveryStore: ObservableObject {
     private var fetchTask: Task<Void, Never>?
     private var lastQueryKey: String?
     private var viewport: ViewportGeometry?
+    private var identityGeneration = 0
 
     public init(api: APIClient, analytics: AnalyticsClient) {
         self.api = api
@@ -192,6 +194,13 @@ public final class DiscoveryStore: ObservableObject {
         refetchIfPossible()
     }
 
+    /// Drop personalized marker state before a different account can render it.
+    public func resetForIdentityChange() {
+        identityGeneration += 1; fetchTask?.cancel(); retryTask?.cancel()
+        lastQueryKey = nil; events = []; clusters = []; heatPoints = []; state = .idle
+        refetchIfPossible()
+    }
+
     public func refresh() async {
         await fetch()
     }
@@ -206,6 +215,7 @@ public final class DiscoveryStore: ObservableObject {
     private func fetch() async {
         guard let query = composeQuery() else { return }
         let key = queryKey(query)
+        let generation = identityGeneration
         guard key != lastQueryKey || state.isTerminalFailure else { return }
         lastQueryKey = key
         fetchTask?.cancel()
@@ -216,11 +226,12 @@ public final class DiscoveryStore: ObservableObject {
         do {
             let response = try await task.value
             // Ignore results that no longer match the newest requested key.
-            if key == lastQueryKey {
+            if key == lastQueryKey && generation == identityGeneration {
                 ingest(response, authenticated: api.currentToken != nil,
                        includeStarredState: query.includeStarredState)
             }
         } catch let error as HEATError {
+            guard generation == identityGeneration else { return }
             if case .networkOffline = error.code {
                 markStale()
             } else if key == lastQueryKey {
@@ -289,7 +300,8 @@ public final class DiscoveryStore: ObservableObject {
             heatScore: e.heatScore, confidence: e.confidence, trend: e.trend,
             starCount: max(0, e.starCount + countDelta),
             starred: starred,
-            markerPriority: e.markerPriority, verificationLevel: e.verificationLevel)
+            markerPriority: e.markerPriority, verificationLevel: e.verificationLevel,
+            localDate: e.localDate, startsAtPrecision: e.startsAtPrecision, timezone: e.timezone)
     }
 }
 

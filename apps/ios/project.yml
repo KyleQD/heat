@@ -49,6 +49,9 @@ targets:
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "HEAT uses your location to show events happening near you and to route you there. Your exact location is never stored."
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        # Optional trusted host sign-in address; empty keeps the public app usable.
+        HEAT_FLOW_CONNECT_URL: ""
+        INFOPLIST_KEY_HEAT_FLOW_CONNECT_URL: "$(HEAT_FLOW_CONNECT_URL)"
         SUPPORTS_MACCATALYST: NO
       configs:
         Debug:
@@ -73,6 +76,7 @@ targets:
     info:
       path: Heat/Info.plist
       properties:
+        HEAT_FLOW_CONNECT_URL: "$(HEAT_FLOW_CONNECT_URL)"
         CFBundleDisplayName: HEAT
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
