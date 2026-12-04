@@ -63,8 +63,8 @@ describe("marker priority + confidence (server-owned)", () => {
 });
 
 describe("attendance copy rules (doc 45 §8) — no false precision", () => {
-  it("pre-event forecast reads 'expected'", () => {
-    expect(attendanceDisplayText(1200, 1600, "pre_event_forecast")).toBe("~1.2K–1.6K expected");
+  it("unvalidated model attendance remains an explicitly uncalibrated scenario", () => {
+    expect(attendanceDisplayText(1200, 1600, "pre_event_forecast")).toBe("Planning scenario ~1.2K–1.6K (uncalibrated)");
   });
 
   it("live estimate reads 'here now'", () => {

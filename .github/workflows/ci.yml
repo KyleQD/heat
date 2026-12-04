@@ -45,12 +45,13 @@ jobs:
           npx tsc --noEmit -p ../../packages/widget
           npx tsc --noEmit -p ../web
           npx tsc --noEmit -p .
-      - name: Shared contracts, intelligence + widget tests
+      - name: Contracts, intelligence, host boundary, widget and web behavior tests
         working-directory: .
         run: |
           npm run test --workspace @heat/api-contracts
           npm run test --workspace @heat/intelligence
           npm run test --workspace @heat/widget
+          npm run test --workspace @heat/web
       - name: Web production build
         working-directory: .
         run: npm run build:web

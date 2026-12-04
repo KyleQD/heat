@@ -7,7 +7,7 @@ import type { LifecyclePhase, TrendLabel } from "@heat/domain";
 
 export interface TrendInputs {
   now: Date;
-  startsAt: Date;
+  startsAt: Date | null;
   endsAt: Date | null;
   heatScore: number;
   /** New stars in last hour (or route velocity proxy). */
@@ -16,9 +16,10 @@ export interface TrendInputs {
 
 export function lifecyclePhase(
   now: Date,
-  startsAt: Date,
+  startsAt: Date | null,
   endsAt: Date | null,
 ): LifecyclePhase {
+  if (startsAt == null) return "far_future";
   const ms = startsAt.getTime() - now.getTime();
   const h = ms / 3_600_000;
   if (h > 24) return "far_future";

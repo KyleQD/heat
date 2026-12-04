@@ -36,7 +36,8 @@ export async function searchEventsAndVenues(
         -- R2-011 lifecycle policy: ordinary search never surfaces ended or
         -- canceled events; postponed stays visible and status-marked.
         AND e.status IN ('scheduled', 'postponed')
-        AND COALESCE(e.ends_at, e.starts_at + interval '4 hours') >= now()
+        AND (COALESCE(e.ends_at, e.starts_at + interval '4 hours') >= now()
+          OR (e.starts_at IS NULL AND e.starts_local_date >= (now() AT TIME ZONE e.timezone)::date))
         AND (e.normalized_title LIKE $1 OR LOWER(e.title) LIKE $1)
       ORDER BY COALESCE(e.heat_score, 0) DESC, e.starts_at ASC
       LIMIT $2

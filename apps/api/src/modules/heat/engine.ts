@@ -14,7 +14,7 @@ import type { Queryable } from "../../db/pool.js";
 import { attendanceDisplayText } from "../../lib/attendance.js";
 import type { AttendanceEstimateType } from "@heat/domain";
 
-export const SCORING_MODEL_VERSION = "heat-v0.1-engine";
+export const SCORING_MODEL_VERSION = "heat-v0.2-source-prior";
 
 interface LifecycleWeight {
   expected: number;
@@ -57,14 +57,20 @@ export interface HeatSignals {
 export interface HeatResult {
   score: number;
   confidence: number;
-  components: { expected: number; intent: number; presence: number | null; momentum: number };
+  components: {
+    expected: number;
+    intent: number;
+    presence: number | null;
+    momentum: number;
+  };
   phase: string;
   attendanceLow: number | null;
   attendanceHigh: number | null;
   attendanceType: AttendanceEstimateType;
 }
 
-const clamp = (x: number, lo = 0, hi = 100): number => Math.min(hi, Math.max(lo, x));
+const clamp = (x: number, lo = 0, hi = 100): number =>
+  Math.min(hi, Math.max(lo, x));
 const round2 = (x: number): number => Math.round(x * 100) / 100;
 
 /** Saturating transform: value saturates at `sat`, log-shaped before it. */
@@ -78,7 +84,11 @@ function scaleScore(attendance: number): number {
   return clamp((Math.log1p(attendance) / Math.log1p(50_000)) * 100);
 }
 
-export function lifecyclePhaseOf(now: Date, startsAt: Date, endsAt: Date | null): string {
+export function lifecyclePhaseOf(
+  now: Date,
+  startsAt: Date,
+  endsAt: Date | null,
+): string {
   const h = (startsAt.getTime() - now.getTime()) / 3_600_000;
   if (h > 24) return "far_future";
   if (h > 6) return "today_pre_event";
@@ -129,8 +139,9 @@ export function computeHeat(s: HeatSignals): HeatResult {
   const momentum = clamp(momentumRaw);
 
   // ---- Phase weighting with unknown-presence renormalization. ------------
-  const phase =
-    s.canceled ? "ended" : lifecyclePhaseOf(s.now, s.startsAt, s.endsAt);
+  const phase = s.canceled
+    ? "ended"
+    : lifecyclePhaseOf(s.now, s.startsAt, s.endsAt);
   const w = LIFECYCLE_WEIGHTS[phase] ?? LIFECYCLE_WEIGHTS.today_pre_event!;
   const known: Array<[number, number]> = [
     [expected, w.expected],
@@ -139,12 +150,17 @@ export function computeHeat(s: HeatSignals): HeatResult {
     ...(presence != null ? [[presence, w.presence] as [number, number]] : []),
   ];
   const weightSum = known.reduce((acc, [, weight]) => acc + weight, 0);
-  const score = known.reduce((acc, [v, weight]) => acc + v * weight, 0) / weightSum;
+  const score =
+    known.reduce((acc, [v, weight]) => acc + v * weight, 0) / weightSum;
 
   // ---- Confidence: evidence classes, independent of score. ---------------
   let confidence = 30;
   if (s.verificationLevel === "staff_verified") confidence = 95;
-  else if (s.verificationLevel === "verified_organizer" || s.verificationLevel === "verified_venue") confidence = 88;
+  else if (
+    s.verificationLevel === "verified_organizer" ||
+    s.verificationLevel === "verified_venue"
+  )
+    confidence = 88;
   else if (s.verificationLevel === "multi_source_verified") confidence = 74;
   else if (s.verificationLevel === "source_verified") confidence = 62;
   else if (s.verificationLevel === "claimed") confidence = 50;
@@ -155,8 +171,12 @@ export function computeHeat(s: HeatSignals): HeatResult {
   // Sample-size nudge from real user signals.
   confidence += Math.min(8, Math.log1p(s.starsActive + s.routePreviews1h) * 4);
   // Anomaly penalty: prediction wildly over capacity.
-  if (s.capacity != null && s.predictedAttendance != null &&
-      s.capacity > 0 && s.predictedAttendance > s.capacity * 3) {
+  if (
+    s.capacity != null &&
+    s.predictedAttendance != null &&
+    s.capacity > 0 &&
+    s.predictedAttendance > s.capacity * 3
+  ) {
     confidence -= 25;
   }
   if (s.canceled) confidence = Math.min(confidence, 90);
@@ -198,33 +218,39 @@ export function computeHeat(s: HeatSignals): HeatResult {
 
 interface EventSignalRow {
   id: string;
-  starts_at: Date;
+  starts_at: Date | null;
   ends_at: Date | null;
   status: string;
   verificationLevel: string;
   sourceCount: number;
   capacity: number | null;
   venueCapacity: number | null;
-  attendanceHigh: number | null;
+  sourceAttendancePrior: number | null;
 }
 
-async function loadSignals(db: Queryable, eventId: string): Promise<HeatSignals | null> {
+async function loadSignals(
+  db: Queryable,
+  eventId: string,
+): Promise<HeatSignals | null> {
   const ev = await db.query<EventSignalRow>(
     `SELECT e.id, e.starts_at, e.ends_at, e.status,
             e.verification_level AS "verificationLevel",
             e.source_count AS "sourceCount",
             e.capacity,
             v.capacity AS "venueCapacity",
-            e.attendance_high AS "attendanceHigh"
+            e.source_attendance_prior AS "sourceAttendancePrior"
      FROM events e LEFT JOIN venues v ON v.id = e.venue_id
      WHERE e.id = $1 AND e.deleted_at IS NULL`,
     [eventId],
   );
   const row = ev.rows[0];
-  if (!row) return null;
+  if (!row || row.starts_at == null) return null;
 
   const starAgg = await db.query<{
-    total: string; w15: string; w1: string; w6: string;
+    total: string;
+    w15: string;
+    w1: string;
+    w6: string;
   }>(
     `SELECT COUNT(*) FILTER (WHERE removed_at IS NULL)::text AS total,
             COUNT(*) FILTER (WHERE removed_at IS NULL AND created_at > now() - interval '15 minutes')::text AS w15,
@@ -253,9 +279,11 @@ async function loadSignals(db: Queryable, eventId: string): Promise<HeatSignals 
     sourceCount: Number(row.sourceCount ?? 0),
     capacity: row.venueCapacity ?? row.capacity ?? null,
     predictedAttendance:
-      row.attendanceHigh != null ? Number(row.attendanceHigh) :
-      row.venueCapacity != null ? Math.round(Number(row.venueCapacity) * 0.7) :
-      null,
+      row.sourceAttendancePrior != null
+        ? Number(row.sourceAttendancePrior)
+        : (row.venueCapacity ?? row.capacity) != null
+          ? Math.round(Number(row.venueCapacity ?? row.capacity) * 0.7)
+          : null,
     starsActive: Number(a?.total ?? 0),
     stars15m: Number(a?.w15 ?? 0),
     stars1h: Number(a?.w1 ?? 0),
@@ -274,7 +302,10 @@ export interface RecalcOutcome {
 }
 
 /** Recalculates one event: writes a snapshot + updates canonical columns. */
-export async function recalculateEventHeat(db: Queryable, eventId: string): Promise<RecalcOutcome | null> {
+export async function recalculateEventHeat(
+  db: Queryable,
+  eventId: string,
+): Promise<RecalcOutcome | null> {
   const signals = await loadSignals(db, eventId);
   if (!signals) return null;
   const result = computeHeat(signals);
@@ -283,7 +314,8 @@ export async function recalculateEventHeat(db: Queryable, eventId: string): Prom
     "SELECT heat_score AS score FROM events WHERE id = $1",
     [eventId],
   );
-  const priorScore = prior.rows[0]?.score != null ? Number(prior.rows[0].score) : null;
+  const priorScore =
+    prior.rows[0]?.score != null ? Number(prior.rows[0].score) : null;
   const changedMaterially =
     priorScore == null || Math.abs(priorScore - result.score) >= 2;
 
@@ -291,27 +323,68 @@ export async function recalculateEventHeat(db: Queryable, eventId: string): Prom
     `UPDATE events SET
        heat_score = $2, heat_confidence = $3,
        attendance_low = $4, attendance_high = $5, attendance_estimate_type = $6,
-       updated_at = now()
+       heat_calculated_at = now(), heat_model_version = $7
      WHERE id = $1`,
-    [eventId, result.score, result.confidence,
-     result.attendanceLow, result.attendanceHigh, result.attendanceType],
+    [
+      eventId,
+      result.score,
+      result.confidence,
+      result.attendanceLow,
+      result.attendanceHigh,
+      result.attendanceType,
+      SCORING_MODEL_VERSION,
+    ],
   );
   await db.query(
     `INSERT INTO event_heat_snapshots (
        event_id, calculated_at, heat_score, heat_confidence,
        expected_score, intent_score, presence_score, momentum_score,
        attendance_low, attendance_high, trend, scoring_model_version, input_version, diagnostic
-     ) VALUES ($1, now(), $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, 'signals-1', $11)`,
+     ) VALUES ($1, now(), $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, 'signals-v2-source-prior', $11)`,
     [
-      eventId, result.score, result.confidence,
-      result.components.expected, result.components.intent,
-      result.components.presence, result.components.momentum,
-      result.attendanceLow, result.attendanceHigh,
+      eventId,
+      result.score,
+      result.confidence,
+      result.components.expected,
+      result.components.intent,
+      result.components.presence,
+      result.components.momentum,
+      result.attendanceLow,
+      result.attendanceHigh,
       SCORING_MODEL_VERSION,
       JSON.stringify({ phase: result.phase }),
     ],
   );
   return { result, changedMaterially };
+}
+
+/** Bounded migration/source-refresh catch-up. Retired scores must not depend
+ * on a future user interaction before they are recomputed from source priors. */
+export async function refreshEventHeatModel(
+  db: Queryable,
+  limit = 200,
+): Promise<{ processed: number; failed: number }> {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500)
+    throw new Error("Heat refresh batch must be 1–500 events");
+  const result = await db.query<{ id: string }>(
+    `SELECT id FROM events WHERE deleted_at IS NULL AND visibility_status='published'
+      AND status='scheduled' AND starts_at IS NOT NULL
+      AND starts_at <= now()+interval '30 days'
+      AND COALESCE(ends_at,starts_at+interval '4 hours') >= now()
+      AND (heat_model_version IS DISTINCT FROM $1 OR heat_calculated_at IS NULL OR source_observed_at>heat_calculated_at)
+      ORDER BY starts_at,id LIMIT $2`,
+    [SCORING_MODEL_VERSION, limit],
+  );
+  let processed = 0,
+    failed = 0;
+  for (const row of result.rows) {
+    try {
+      if (await recalculateEventHeat(db, row.id)) processed++;
+    } catch {
+      failed++;
+    }
+  }
+  return { processed, failed };
 }
 
 /**
@@ -328,7 +401,10 @@ export class HeatRecalculator {
     return this.dirty.size;
   }
 
-  constructor(private readonly getDb: () => Queryable, private readonly intervalMs = 20_000) {}
+  constructor(
+    private readonly getDb: () => Queryable,
+    private readonly intervalMs = 20_000,
+  ) {}
 
   markDirty(eventId: string): void {
     this.dirty.add(eventId);

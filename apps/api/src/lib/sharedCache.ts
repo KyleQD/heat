@@ -6,6 +6,7 @@ export interface SharedCacheClient {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, mode: "PX", ttlMs: number): Promise<unknown>;
   incr(key: string): Promise<number>;
+  quit?(): Promise<unknown>;
 }
 
 /** Create a SharedCacheClient when REDIS_URL is configured, else null. */

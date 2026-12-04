@@ -41,7 +41,7 @@ Different signals must not be disguised as one universal measure of popularity.
 | Ticket demand | Where are my events selling? | Authorized net ticket quantities, disjoint sales windows, latest capacity, and later order-level conversion. | Private organization/artist scope. Coral. Refund corrections replace the old aggregate. |
 | Audience | Where are my reported listener cohorts? | A qualifying source-reported listener cohort; streams and views remain separate supporting metrics. | Private artist scope. Violet. Streams/views alone do not create listener markers, and audiences are not summed across providers or time. |
 | Momentum | Which markets are gaining pace? | Current and preceding windows with the same source/subject and comparable measurement coverage. | Private. Pink. Missing baseline remains unavailable; change from zero is not infinite growth. |
-| Tour potential | Where should I consider touring? | At least two independent measured signal types, with fixed benchmarks and explanatory reasons. | Private. Gold. Planning index, not an attendance/sellout probability. |
+| Tour potential | Where should I consider touring? | Version 2 requires audience, ticket and interest components with comparable evidence; partial metrics remain inspectable but the composite abstains. | Private. Gold. Planning index, not an attendance/sellout probability. |
 | Community activity | Which broad areas have activity from participating people? | Consented aggregate presence or verified attendance, released only above threshold. | Private pilot. Teal. Fixed areas/time buckets; never individual pins or travel trails. |
 
 The first release has 24-hour, 7-day, and 30-day reporting durations. Events look

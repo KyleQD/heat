@@ -48,6 +48,8 @@ function fixtureDb() {
     if (sql.includes("FROM sessions")) return result(values[0] === "heat_fixture_session" ? [{ user_id: USER, revoked_at: null }] : []);
     if (sql.startsWith("UPDATE sessions")) return result([]);
     if (sql.includes("set_config") || sql.includes("pg_advisory_xact_lock")) return result([]);
+    if (sql.includes("FROM heat_intelligence_tombstones") || sql.startsWith("SELECT revoked_at FROM heat_source_connections") || sql.includes("INSERT INTO heat_source_connections")) return result([]);
+    if(sql.includes("SELECT id,label,kind"))return result([...GEOGRAPHIES]);
     if (sql.includes("FROM events e")) return result(state.events);
     if (!state.schemaReady) throw Object.assign(new Error("missing schema"), { code: "42P01" });
     if (sql.includes("SELECT m.workspace_id")) return result(state.member && values[0] === WORKSPACE && values[1] === USER ? [{ workspace_id: WORKSPACE }] : []);
@@ -88,7 +90,7 @@ describe("intelligence API access boundaries", () => {
     expect(response.json().layers).toHaveLength(6);
     expect(response.body).not.toContain(CONNECTOR_TOKEN);
     expect(response.body).not.toContain(WORKSPACE);
-    expect(state.calls).toHaveLength(0);
+    expect(state.calls.every(call=>call.sql.includes("FROM heat_geographies"))).toBe(true);
   });
 
   it("public events work while private intelligence is disabled, using published scheduled events and exact venue locations", async () => {
@@ -106,7 +108,7 @@ describe("intelligence API access boundaries", () => {
   it.each(["NaN,30,-114,37", "-180,-85,180,85", "-115,36,-116,37", "-115,,0,37"])("rejects invalid or unbounded bbox %s before reading data", async (bbox) => {
     const { app, state } = await makeApp();
     const response = await app.inject(`/v1/intelligence/map?bbox=${encodeURIComponent(bbox)}`);
-    expect(response.statusCode).toBe(400);
+    expect(response.statusCode).toBe(bbox.includes(",,") ? 400 : 422);
     expect(state.calls).toHaveLength(0);
   });
 
@@ -192,7 +194,7 @@ describe("intelligence API access boundaries", () => {
     const response = await app.inject({ url: `/v1/intelligence/map?layer=listeners&period=24h&workspaceId=${WORKSPACE}&subjectType=artist`, headers: sessionHeaders });
     expect(response.statusCode).toBe(200);
     expect(response.json().points[0].freshness).toBe("stale");
-    expect(response.json().sources[0].status).toBe("stale");
+    expect(response.json().sources[0]).toMatchObject({status:"unavailable",connectionStatus:"not_connected",evidenceFreshness:"stale"});
   });
 
   it("keeps the latest complete daily source window and its comparable baseline after midnight", async () => {
@@ -270,17 +272,17 @@ describe("trusted aggregate ingestion", () => {
     expect(state.receipts.size).toBe(1);
   });
 
-  it("rejects raw identity/coordinates, unknown geography, unsupported metric and oversized batches before SQL", async () => {
+  it("rejects raw fields and oversized batches before writes, and resolves geography against the managed registry", async () => {
     const { app, state } = await makeApp();
     for (const overrides of [{ lat: 36.1 }, { userId: USER }, { geographyId: "home-123" }, { metric: "precise_location" }]) {
       const payload = batch();
       Object.assign(payload.observations[0]!, overrides);
-      expect((await app.inject({ method: "POST", url: "/v1/intelligence/ingest", headers: ingestHeaders, payload })).statusCode).toBe(400);
+      expect((await app.inject({ method: "POST", url: "/v1/intelligence/ingest", headers: ingestHeaders, payload })).statusCode).toBe("geographyId" in overrides ? 422 : 400);
     }
     const oversized = batch();
     oversized.observations = Array.from({ length: 501 }, (_, index) => ({ ...oversized.observations[0]!, sourceRecordId: `row-${index}` }));
     expect((await app.inject({ method: "POST", url: "/v1/intelligence/ingest", headers: ingestHeaders, payload: oversized })).statusCode).toBe(400);
-    expect(state.calls).toHaveLength(0);
+    expect(state.calls.some(call=>call.sql.includes("INSERT INTO heat_intelligence"))).toBe(false);
   });
 
   it("rejects nonfinite, future, negative and invalid-window data", () => {

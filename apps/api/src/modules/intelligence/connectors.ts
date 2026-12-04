@@ -5,7 +5,7 @@ import type { IngestBatch } from "./validation.js";
 
 /** Public capability metadata is deliberately separate from deployment credentials. */
 export const INTELLIGENCE_SOURCES = [
-  { id: "heat-events", label: "HEAT published events", kind: "public", metrics: ["event_interest"], access: "public", status: "available", url: null },
+  { id: "heat-events", label: "HEAT published events", kind: "public", metrics: ["events"], access: "public", status: "available", url: null },
   { id: "flow", label: "Flow", kind: "native", metrics: ["listeners", "streams", "event_interest", "presence"], access: "workspace", status: "requires_connector", url: null },
   { id: "tourify", label: "Tourify", kind: "native", metrics: ["tickets_sold", "ticket_capacity", "verified_attendance", "event_interest"], access: "workspace", status: "requires_connector", url: null },
   { id: "eventbrite", label: "Eventbrite", kind: "import", metrics: ["tickets_sold", "ticket_capacity", "verified_attendance"], access: "organizer_authorized", status: "requires_connector", url: "https://www.eventbrite.com/platform/new/api" },
@@ -25,6 +25,8 @@ const credentialSchema = z.object({
   // An explicit subject allowlist is required. Credential provisioning belongs
   // to the trusted account-linking process, never a browser or an ingest body.
   subjectIds: z.array(z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)).min(1).max(500),
+  authorityPriority: z.number().int().min(0).max(100).default(0),
+  allocationIds: z.array(z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)).max(500).default([]),
 }).strict();
 
 export type ConnectorCredential = z.infer<typeof credentialSchema>;
@@ -56,7 +58,8 @@ export function authenticateConnector(header: string | undefined, credentials: r
 
 export function connectorAllowsBatch(credential: ConnectorCredential, batch: IngestBatch): boolean {
   const source = INTELLIGENCE_SOURCES.find((item) => item.id === credential.sourceId);
-  const allowedMetrics = new Set<Metric>(source?.metrics ?? []);
+  const allowedMetrics = new Set<string>(source?.metrics ?? []);
   return credential.workspaceId === batch.workspaceId && credential.sourceId === batch.sourceId
-    && batch.observations.every((row) => credential.subjectType === row.subjectType && credential.subjectIds.includes(row.subjectId) && allowedMetrics.has(row.metric));
+    && [...batch.observations, ...(batch.withdrawals ?? [])].every((row) => credential.subjectType === row.subjectType && credential.subjectIds.includes(row.subjectId) && allowedMetrics.has(row.metric)
+      && (row.coverage?.kind !== "allocation" || credential.allocationIds.includes(row.coverage.id)));
 }

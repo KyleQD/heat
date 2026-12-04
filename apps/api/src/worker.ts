@@ -17,6 +17,12 @@ import { loadEnv } from "./env.js";
 import { getPool, closePool } from "./db/pool.js";
 import type { Queryable } from "./db/pool.js";
 import { orchestrateTicketmasterIngestion } from "./modules/ingestion/orchestrator.js";
+import {
+  connectSharedCache,
+  type SharedCacheClient,
+} from "./lib/sharedCache.js";
+import { MapResponseCache } from "./modules/map/mapCache.js";
+import { refreshEventHeatModel } from "./modules/heat/engine.js";
 
 type PgPool = Queryable & { connect: unknown };
 
@@ -35,10 +41,12 @@ interface JobSpec {
 
 async function executeJob(db: PgPool, spec: JobSpec): Promise<void> {
   const runId = crypto.randomUUID();
-  await db.query(
-    `INSERT INTO job_runs (id, job_name) VALUES ($1,$2)`,
-    [runId, spec.name],
-  ).catch(() => undefined);
+  await db
+    .query(`INSERT INTO job_runs (id, job_name) VALUES ($1,$2)`, [
+      runId,
+      spec.name,
+    ])
+    .catch(() => undefined);
 
   try {
     const result = await spec.run(db);
@@ -56,15 +64,19 @@ async function executeJob(db: PgPool, spec: JobSpec): Promise<void> {
        WHERE id=$1`,
       [runId, result.processed, result.failed ?? 0],
     );
-    console.log(`[worker] ${spec.name}: ok (${result.processed} processed, ${result.failed ?? 0} failed)`);
+    console.log(
+      `[worker] ${spec.name}: ok (${result.processed} processed, ${result.failed ?? 0} failed)`,
+    );
   } catch (err) {
     const detail = (err as Error).message.slice(0, 500);
     console.error(`[worker] ${spec.name} FAILED: ${detail}`);
-    await db.query(
-      `UPDATE job_runs SET status='failed', finished_at=now(), error_summary=$2
+    await db
+      .query(
+        `UPDATE job_runs SET status='failed', finished_at=now(), error_summary=$2
        WHERE id=$1`,
-      [runId, detail],
-    ).catch(() => undefined);
+        [runId, detail],
+      )
+      .catch(() => undefined);
   }
 }
 
@@ -92,12 +104,24 @@ const HOUR = 3_600_000;
 
 const iso = (d: Date) => d.toISOString();
 
+let providerCacheClient: Promise<SharedCacheClient | null> | null = null;
+async function invalidateProviderMapViews(): Promise<void> {
+  // The worker and API replicas share this epoch when Redis is configured.
+  // Without a shared cache, API responses retain their bounded 15–60s TTL.
+  if (!process.env.REDIS_URL) return;
+  providerCacheClient ??= connectSharedCache(process.env.REDIS_URL);
+  const shared = await providerCacheClient;
+  if (shared) await new MapResponseCache(Date.now, shared).invalidateAll();
+}
+
 /** HEAT-D005 — real transport with status-code propagation so the adapter's
  * retry/backoff can distinguish 429/quota from transient 5xx. */
 const httpTransport = async (url: string): Promise<unknown> => {
   const res = await fetch(url);
   if (!res.ok) {
-    const err = new Error(`ticketmaster ${res.status}`) as Error & { statusCode?: number };
+    const err = new Error(`ticketmaster ${res.status}`) as Error & {
+      statusCode?: number;
+    };
     err.statusCode = res.status;
     throw err;
   }
@@ -105,6 +129,16 @@ const httpTransport = async (url: string): Promise<unknown> => {
 };
 
 const JOBS: JobSpec[] = [
+  {
+    name: "heat_model_refresh",
+    intervalMs: 5 * 60_000,
+    initialDelayMs: 5_000,
+    run: async (db) => {
+      const result = await refreshEventHeatModel(db);
+      if (result.processed > 0) await invalidateProviderMapViews();
+      return result;
+    },
+  },
   {
     // HEAT-D007 — tier 1: the imminent window (next 72h) is what users see
     // NOW; it refreshes every 6h so cancellations propagate fast.
@@ -121,7 +155,11 @@ const JOBS: JobSpec[] = [
       const outcome = await orchestrateTicketmasterIngestion(db, {
         apiKey,
         transport: httpTransport,
-        timeWindow: { start: new Date(), end: new Date(Date.now() + 72 * HOUR) },
+        timeWindow: {
+          start: new Date(),
+          end: new Date(Date.now() + 72 * HOUR),
+        },
+        onCanonicalChange: invalidateProviderMapViews,
       });
       return { processed: outcome.received, failed: outcome.failed };
     },
@@ -142,7 +180,11 @@ const JOBS: JobSpec[] = [
       const outcome = await orchestrateTicketmasterIngestion(db, {
         apiKey,
         transport: httpTransport,
-        timeWindow: { start: new Date(Date.now() + 72 * HOUR), end: new Date(Date.now() + 30 * 24 * HOUR) },
+        timeWindow: {
+          start: new Date(Date.now() + 72 * HOUR),
+          end: new Date(Date.now() + 30 * 24 * HOUR),
+        },
+        onCanonicalChange: invalidateProviderMapViews,
       });
       return { processed: outcome.received, failed: outcome.failed };
     },
@@ -205,6 +247,8 @@ export function startWorker(env = loadEnv()): { stop: () => Promise<void> } {
   console.log(`[worker] started: ${JOBS.map((j) => j.name).join(", ")}`);
   return {
     stop: async () => {
+      const shared = await providerCacheClient;
+      await shared?.quit?.().catch(() => undefined);
       await closePool();
     },
   };

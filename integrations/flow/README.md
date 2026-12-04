@@ -73,8 +73,12 @@ These host callbacks are required and deliberately have no default implementatio
   after a real account-linking flow has established the same person's active HEAT
   workspace membership. The HEAT API independently checks that membership.
 
-There is **no Flow-to-HEAT account exchange endpoint in this implementation**.
-Until the host supplies the verified link, the adapter returns `CONNECTION_REQUIRED`.
+The concrete host binding in `next-host` now uses the implemented trusted
+identity service. Existing Flow authentication and organization capabilities are
+verified before a separate short-lived HEAT session is issued for that person.
+The service remains disabled until an operator provisions the trusted issuer,
+workspace mapping and distinct identity database role. Until configured, the
+adapter returns `CONNECTION_REQUIRED`.
 Never substitute a global owner token, ingestion credential, or Supabase service
 role key. The proxy forwards only a per-member session as an Authorization header,
 rejects unknown/duplicate query fields, disallows redirects, applies a timeout and
@@ -182,13 +186,16 @@ performer. Use either canonical-event exports or reporting-artist exports for a
 given report; the API requires the matching subject namespace.
 
 The adapter does not silently rewrite past geography, canonical identity or artist
-ownership. Such remapping needs explicit corrections/withdrawal of the old natural
-keys as well as new keys, reviewed in the host ingestion job; otherwise old
-aggregates would remain. Standard refund/status corrections preserve those keys.
+ownership. Use `buildAggregateRemap` with the previously acknowledged export
+ledger and a complete, authorized replacement slice. It permanently withdraws
+old natural keys absent from the replacement and sends the new observations in
+one atomic batch. Unchanged keys use ordinary later-timestamp corrections.
+A withdrawn key cannot be resurrected by sending another observation. Standard
+refund/status corrections preserve their natural keys and do not need tombstones.
 
 Limits are enforced before sending: 31 completed UTC days within 400 days,
 100,000 current transaction rows and 500 event mappings per preparation,
-500 observations and 512,000 encoded bytes per request, a bounded timeout, and
+500 combined observations/withdrawals and 512,000 encoded bytes per request, a bounded timeout, and
 source/workspace/subject/metric scope matching the credential. The sender rejects
 unknown aggregate fields, redirects and insecure/configurable request origins.
 It makes one attempt; the host must explicitly retry the exact prepared batch.
@@ -201,3 +208,51 @@ response-mode mismatches and same-origin client enforcement. Proxy tests cover
 verified-session and membership requirements, per-member token binding, header-only
 forwarding and no-store output. Host UI/auth/database integration still needs
 verification in the current Flow/Tourify checkout once its connection is configured.
+
+### Registered definitions and inventory coverage
+
+The ticket bridge emits `metricDefinition: "net-paid-orders-created-v1"` and
+capacity emits `ticket-capacity-snapshot-v1`. These labels travel with the data,
+so a consumer can distinguish an order-created cohort from verified payment
+completion. Every bridge row uses `coverage: { kind: "total", id: "canonical" }`.
+The API chooses one authoritative total per canonical subject across providers;
+it never adds duplicate full totals. A generic sender may use an allocation only
+when that exact allocation ID was provisioned on its connector. Source authority
+is configured on the server and is not an accepted body field.
+
+```ts
+import { buildAggregateRemap } from "./ticket-bridge.server";
+const batch = buildAggregateRemap({
+  previous: acknowledgedLedgerSlice, // exact successful old rows, not guessed keys
+  replacement: recomputedCompletePlan.batches,
+  authority: provisionedServerConnectorScopeAndToken,
+  observedAt: revisionTime, // strictly later; replacements use this same timestamp
+  reason: "Canonical event geography corrected", // non-personal operational reason
+  now: new Date().toISOString(),
+});
+const receipt = await send(batch);
+// accepted + withdrawn + duplicates equals the submitted combined operation count.
+```
+
+Both retired and replacement subjects must be within the provisioned credential.
+An empty replacement explicitly withdraws the supplied ledger slice. A remap over
+500 combined operations is rejected; the helper never splits an atomic correction
+into partially published requests. Persist the exact prepared batch for retries.
+
+## Native account connection
+
+The iOS app reads an approved clean HTTPS `HEAT_FLOW_CONNECT_URL` build setting,
+pointing to the configured Flow `/heat/connect` handler. It uses an
+`ASWebAuthenticationSession`, an in-memory PKCE S256 verifier and a random state.
+Flow reuses its existing login, verifies current organization analytics access,
+and shows a workspace connection consent page. Only a short single-use code is
+returned to `heat://connect`; HEAT exchanges it using
+`POST /v1/identity/token`. Session tokens are stored in the existing iOS Keychain,
+never in callback URLs or app configuration.
+
+`GET /v1/intelligence/workspaces` supplies the verified HEAT user ID and actual
+workspace/subject choices. Empty memberships stay empty. Native plans store only
+market references and coordinates, scoped to this verified identity, workspace
+and subject. Private counts are not persisted in the plan or its export. Native
+sign-out revokes the current bearer session and clears local private context;
+network revocation failures remain visible and existing session expiry applies.

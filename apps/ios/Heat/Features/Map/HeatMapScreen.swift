@@ -25,6 +25,7 @@ struct HeatMapScreen: View {
     @State private var showOfflineBanner = false
     @State private var showNearbyList = false
     @State private var showLayers = false
+    @State private var latestViewport: ViewportRegion?
     @ObservedObject private var reachability = Reachability()
 
     /// Shared camera commands (also driven by deep links).
@@ -50,6 +51,9 @@ struct HeatMapScreen: View {
             IntelligenceLayersSheet()
         }
         .onAppear(perform: initialSetup)
+        .onChange(of: intelligence.layer) { layer in
+            if layer == .events, let region = latestViewport { handleViewport(region) }
+        }
         .onChange(of: reachability.isOnline, perform: handleReachabilityChange)
         .onChange(of: env.pendingDeepLinkEventId, perform: handlePendingDeepLink)
         .onChange(of: selection.detail?.id, perform: handleDetailArrival)
@@ -63,6 +67,9 @@ struct HeatMapScreen: View {
             clusters: overlayMode == .explore && intelligence.layer == .events ? discovery.clusters : [],
             heatPoints: displayedHeatPoints,
             heatTint: intelligence.layer == .events ? nil : intelligence.layer.tint,
+            intelligencePoints: intelligence.layer.requiresWorkspace ? intelligence.dataset?.points ?? [] : [],
+            selectedMarketId: intelligence.selectedPointId,
+            onSelectMarket: { id in intelligence.selectPoint(id); showLayers = true },
             routePolyline: routePolylineCoords,
             destination: routeDestination,
             isCreateMode: overlayMode == .createLocation,
@@ -129,7 +136,7 @@ struct HeatMapScreen: View {
         showOfflineBanner = !online
         if online {
             intelligence.reload()
-            Task { await discovery.refresh() }
+            if intelligence.layer == .events { Task { await discovery.refresh() } }
         }
     }
 
@@ -364,13 +371,14 @@ struct HeatMapScreen: View {
             return   // no viewport fetches during create mode
         }
         lastKnownCenter = region.center
+        latestViewport = region
         if let viewport = IntelligenceViewport(
-            west: max(-180, region.west), south: max(-90, region.south),
-            east: min(180, region.east), north: min(90, region.north),
-            zoom: min(20, max(0, Int(region.zoom)))) {
+            west: max(-180, region.west), south: max(-85, region.south),
+            east: min(180, region.east), north: min(85, region.north),
+            zoom: min(22, max(0, region.zoom))) {
             intelligence.viewportChanged(viewport)
-        }
-        guard overlayMode != .search else { return }
+        } else { intelligence.viewportUnavailable() }
+        guard overlayMode != .search, intelligence.layer == .events else { return }
         // R2-001 — the store retains geometry only and joins CURRENT filter
         // state at fetch time, so stationary filter changes always re-query.
         discovery.viewportChanged(DiscoveryStore.ViewportGeometry(

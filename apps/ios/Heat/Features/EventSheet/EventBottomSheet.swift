@@ -280,9 +280,12 @@ struct EventBottomSheet: View {
 
     private func timeText(_ d: EventDetail) -> String {
         guard d.startsAtPrecision != "date_tbd" else { return "Date TBD" }
-        guard d.startsAtPrecision != "time_tbd" else { return "Time TBD" }
+        guard d.startsAtPrecision != "time_tbd", d.startsAtPrecision != "date_only" else {
+            return d.localDate.map { "\($0) · Time to be announced" } ?? "Time to be announced"
+        }
+        guard let startsAt = d.startsAt else { return d.localDate.map { "\($0) · Time to be announced" } ?? "Date to be announced" }
         let tz = TimeZone(identifier: d.timezone) ?? .current
-        return HeatFormatters.timeRange(startsAt: d.startsAt, endsAt: d.endsAt, timeZone: tz)
+        return HeatFormatters.timeRange(startsAt: startsAt, endsAt: d.endsAt, timeZone: tz)
     }
 
     /// Straight-line distance from current location; never labeled as driving.

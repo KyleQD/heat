@@ -24,7 +24,10 @@ export interface ViewportRow {
   title: string;
   lat: number;
   lng: number;
-  startsAt: Date;
+  startsAt: Date | null;
+  localDate: string | null;
+  startsAtPrecision: string;
+  timezone: string;
   endsAt: Date | null;
   status: string;
   category: string;
@@ -57,6 +60,7 @@ export async function queryViewport(
       ST_Y(e.location::geometry) AS "lat",
       ST_X(e.location::geometry) AS "lng",
       e.starts_at      AS "startsAt",
+      e.starts_local_date::text AS "localDate", e.starts_at_precision AS "startsAtPrecision", e.timezone,
       e.ends_at        AS "endsAt",
       e.status,
       cat.key          AS category,
@@ -87,8 +91,9 @@ export async function queryViewport(
       AND e.deleted_at IS NULL
       -- Active-period overlap with [windowStart, windowEnd]; null ends_at
       -- uses a category-default duration for QUERYING only (never stored).
-      AND e.starts_at <= $5
-      AND COALESCE(e.ends_at, e.starts_at + ${DEFAULT_DURATION}) >= $7::timestamptz
+      AND ((e.starts_at IS NOT NULL AND e.starts_at <= $5
+        AND COALESCE(e.ends_at, e.starts_at + ${DEFAULT_DURATION}) >= $7::timestamptz)
+        OR (e.starts_at IS NULL AND e.starts_local_date BETWEEN ($7::timestamptz AT TIME ZONE e.timezone)::date AND ($5::timestamptz AT TIME ZONE e.timezone)::date))
       AND ST_Intersects(e.location, env.g)
       AND ($8::text IS NULL OR cat.key = $8)
       -- Starred-only filtering happens BEFORE the density cap so a starred
@@ -120,7 +125,7 @@ export async function queryViewport(
 
   return rows.map((r) => ({
     ...r,
-    startsAt: new Date(r.startsAt),
+    startsAt: r.startsAt == null ? null : new Date(r.startsAt),
     endsAt: r.endsAt ? new Date(r.endsAt) : null,
   }));
 }

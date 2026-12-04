@@ -37,6 +37,13 @@ public final class SelectionStore: ObservableObject {
         detailTask?.cancel()
     }
 
+    /// Cached event detail includes viewer-specific saved state.
+    public func resetForIdentityChange() {
+        detailTask?.cancel(); detailTask = nil
+        selectedEventId = nil; detail = nil; detailLoading = false; detailError = nil
+        cache = [:]; lastFetchAt = [:]
+    }
+
     public func cachedDetail(for id: UUID) -> EventDetail? {
         cache[id]
     }
@@ -121,6 +128,7 @@ public final class StarStore: ObservableObject {
     private let discovery: DiscoveryStore
     private let selection: SelectionStore
     private let session: SessionStore
+    private var identityGeneration = 0
 
     public init(api: APIClient, analytics: AnalyticsClient,
                 discovery: DiscoveryStore, selection: SelectionStore,
@@ -130,6 +138,12 @@ public final class StarStore: ObservableObject {
         self.discovery = discovery
         self.selection = selection
         self.session = session
+    }
+
+    public func resetForIdentityChange() {
+        identityGeneration += 1
+        starredIds = []; counts = [:]; inflight = []
+        selection.resetForIdentityChange(); discovery.resetForIdentityChange()
     }
 
     public func isStarred(_ id: UUID) -> Bool {
@@ -159,7 +173,8 @@ public final class StarStore: ObservableObject {
     /// starred set so map/detail/Starred filter agree after relaunch.
     @discardableResult
     public func hydrateFromServer() async -> Bool {
-        guard api.currentToken != nil else { return false }
+        guard let token = api.currentToken else { return false }
+        let generation = identityGeneration
         struct Response: Decodable { let items: [Item] }
         struct Item: Decodable {
             let eventId: UUID
@@ -167,6 +182,7 @@ public final class StarStore: ObservableObject {
         }
         do {
             let decoded: Response = try await api.get(path: "/v1/me/starred-events", authenticated: true)
+            guard generation == identityGeneration, api.currentToken == token else { return false }
             for item in decoded.items {
                 starredIds.insert(item.eventId)
             }
@@ -179,6 +195,7 @@ public final class StarStore: ObservableObject {
     /// Optimistic toggle (P5-004/006). Rapid taps are serialized per event.
     public func toggleStar(_ eventId: UUID) async {
         guard !inflight.contains(eventId) else { return }
+        let generation = identityGeneration
         let wasStarred = starredIds.contains(eventId)
         let target = !wasStarred
 
@@ -190,11 +207,13 @@ public final class StarStore: ObservableObject {
             session.pendingAction = nil
             let result = target ? try await api.star(eventId: eventId)
                                 : try await api.unstar(eventId: eventId)
+            guard generation == identityGeneration else { return }
             counts[eventId] = result.starCount
             if result.starred { starredIds.insert(eventId) } else { starredIds.remove(eventId) }
             discovery.applyStar(eventId: eventId, starred: result.starred, countDelta: 0)
             selection.reload()
         } catch {
+            guard generation == identityGeneration else { return }
             // Roll back and surface lightweight error (P5-004).
             applyLocal(eventId, starred: wasStarred)
         }

@@ -29,6 +29,7 @@ struct HeatApp: App {
                 .environmentObject(environment.routes)
                 .environmentObject(environment.create)
                 .environmentObject(environment.intelligence)
+                .environmentObject(environment.flowConnection)
                 .task { await environment.bootstrap() }
                 .modifier(ScenePhaseFlush())
                 .onOpenURL { url in
@@ -57,6 +58,7 @@ final class AppEnvironment: ObservableObject {
     let routes: RouteStore
     let create: CreateStore
     let intelligence: IntelligenceStore
+    let flowConnection: FlowConnection
 
     /// Shared camera command surface (UI + deep links).
     let camera = MapCameraCommand()
@@ -117,6 +119,9 @@ final class AppEnvironment: ObservableObject {
                             onDeviceRouting: MKDirectionsRouteProvider())
         create = CreateStore(api: api, analytics: analytics, session: session,
                              selection: selection, discovery: discovery)
+        flowConnection = FlowConnection(api: api, intelligence: intelligence, session: session, stars: stars,
+            configuredURL: ProcessInfo.processInfo.environment["HEAT_FLOW_CONNECT_URL"]
+                ?? Bundle.main.infoDictionary?["HEAT_FLOW_CONNECT_URL"] as? String)
     }
 
     /// Telemetry durability: flush queued analytics when leaving foreground.

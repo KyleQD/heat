@@ -1,0 +1,673 @@
+{
+  "date": "2026-12-04",
+  "baseline": "038d08b88bcace6a45e313f65eb73452c2237d03",
+  "items": [
+    {
+      "id": "A01",
+      "title": "Remove feedback from event scoring",
+      "categories": [
+        "Quality",
+        "Data sets"
+      ],
+      "priority": "P1",
+      "acceptance": "Ten recalculations of identical inputs produce identical score, confidence and bounds. One new signal changes the result once. A model-generated upper bound is never reused as a source observation.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/api/src/modules/heat/engine.ts",
+        "apps/api/migrations/0024_event_evidence.sql",
+        "apps/api/test/heatRecalculation.test.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A02",
+      "title": "Reconcile overlapping provider ticket reports",
+      "categories": [
+        "Data sets",
+        "Quality"
+      ],
+      "priority": "P1",
+      "acceptance": "Two reports of the same 100 tickets return 100. Two explicitly independent 100-ticket allocations return 200. Conflicting reports are reviewable and cannot silently increase confidence.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/intelligence/src/engine.ts",
+        "apps/api/src/modules/intelligence/intelligenceRepository.ts",
+        "packages/intelligence/src/audit-regressions.test.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A03",
+      "title": "Apply provider reschedules and venue changes",
+      "categories": [
+        "Quality",
+        "Functionality",
+        "Data sets"
+      ],
+      "priority": "P1",
+      "acceptance": "A date-and-venue change updates the canonical listing or creates a traceable review item. Cancellation, postponement, resumption and rescheduling fixtures preserve the intended lifecycle and invalidate affected map views.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/api/src/modules/ingestion/orchestrator.ts",
+        "apps/api/src/modules/ingestion/ticketmaster.ts",
+        "apps/api/test/ingestion.test.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A04",
+      "title": "Preserve date-only and unknown event times",
+      "categories": [
+        "Data sets",
+        "Quality",
+        "UX/UI"
+      ],
+      "priority": "P2",
+      "acceptance": "A date-only event persists and appears on the correct local date with time to be announced. No invented midnight instant or assumed four-hour duration changes its validity.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/api/migrations/0024_event_evidence.sql",
+        "packages/api-contracts/src/index.ts",
+        "apps/ios/HeatKit/Sources/HeatKit/Models.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A05",
+      "title": "Rank comparable markets together",
+      "categories": [
+        "Data sets",
+        "Quality",
+        "UX/UI"
+      ],
+      "priority": "P1",
+      "acceptance": "Different-duration cohorts and different component sets cannot silently share a strongest-market ranking. Removing evidence cannot silently improve a recommendation. A user can inspect the comparison basis.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/intelligence/src/engine.ts",
+        "packages/intelligence/src/definitions.ts",
+        "apps/web/src/Planning.tsx"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A06",
+      "title": "Separate evidence freshness from processing and connection health",
+      "categories": [
+        "Data sets",
+        "Quality",
+        "UX/UI"
+      ],
+      "priority": "P1",
+      "acceptance": "Recalculating a listing last checked ten days ago does not refresh its source evidence. A connected source with stale selected evidence is labeled with both states. Export and UI use the same timestamps.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/intelligence/src/engine.ts",
+        "apps/api/src/modules/intelligence/intelligenceRepository.ts",
+        "apps/web/src/components.tsx"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A07",
+      "title": "Support atomic withdrawal and supersession of aggregates",
+      "categories": [
+        "Data sets",
+        "Functionality",
+        "Quality"
+      ],
+      "priority": "P1",
+      "acceptance": "Correcting Las Vegas to Phoenix leaves one active contribution in Phoenix. Replaying the old batch cannot restore Vegas. Partial failure cannot leave half of a replacement active.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/api/src/modules/intelligence/intelligenceRepository.ts",
+        "integrations/flow/ticket-bridge.server.ts",
+        "packages/widget/src/ticket-bridge.test.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A08",
+      "title": "Align event-layer units, time direction and model metadata",
+      "categories": [
+        "Data sets",
+        "UX/UI",
+        "Organization"
+      ],
+      "priority": "P1",
+      "acceptance": "The same layer in demo and live has the same unit and time direction. Discovery explicitly says next seven days; analytics says measured past period. Actual score provenance reaches every client.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/intelligence/src/demo.ts",
+        "apps/api/src/modules/intelligence/intelligenceRepository.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A09",
+      "title": "Name ticket cohorts and payment velocity accurately",
+      "categories": [
+        "Data sets",
+        "Functionality",
+        "UX/UI"
+      ],
+      "priority": "P1",
+      "acceptance": "The Monday/Friday fixture appears in Monday\u2019s order cohort and Friday\u2019s payment-velocity series only when that second metric is available. Labels, exports and comparison rules preserve the difference.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/intelligence/src/definitions.ts",
+        "integrations/flow/ticket-bridge.server.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A10",
+      "title": "Complete authorized workspace connection and scope selection",
+      "categories": [
+        "User flow",
+        "Functionality",
+        "Navigation"
+      ],
+      "priority": "P1",
+      "acceptance": "A real authorized user connects, selects the intended scope, sees reconciled data, switches workspace and unlinks. Revoked or unauthorized users remain denied. No manually pasted browser token is required.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/api/src/modules/identity/identity.routes.ts",
+        "apps/api/migrations/0026_verified_identity.sql",
+        "integrations/flow/next-host/binding.ts",
+        "apps/ios/HeatKit/Sources/HeatKit/IdentityAuthorization.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": [
+        "Mount host routes and configure approved live issuer/workspace grants; run real-account connect/switch/revoke smoke."
+      ]
+    },
+    {
+      "id": "A11",
+      "title": "Organize HEAT around distinct user tasks",
+      "categories": [
+        "UX/UI",
+        "User flow",
+        "Organization",
+        "Navigation"
+      ],
+      "priority": "P1",
+      "acceptance": "Users can identify the task, geographic/subject scope, period and connection state without inspecting a URL. Consumer discovery is immediately useful. A failed request never displays a connected status.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/App.tsx",
+        "apps/web/src/Connections.tsx"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A12",
+      "title": "Complete the public event decision flow",
+      "categories": [
+        "User flow",
+        "Functionality",
+        "UX/UI"
+      ],
+      "priority": "P1",
+      "acceptance": "A visitor can find a real public event, understand when/where it occurs, save it, and reach its authoritative destination. No action requires parsing prose or inventing unavailable ticket information.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/components.tsx",
+        "apps/web/src/data.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A13",
+      "title": "Separate place search from filtering loaded results",
+      "categories": [
+        "Navigation",
+        "User flow",
+        "UX/UI"
+      ],
+      "priority": "P1",
+      "acceptance": "Searching an unloaded city navigates to it. Local filtering never implies a global search. Counts explicitly identify their area, and users can obtain results for a newly centered location.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/PlaceSearch.tsx",
+        "apps/web/src/model.ts",
+        "apps/api/src/modules/intelligence/operations.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A14",
+      "title": "Unify saved, shared and embedded view state",
+      "categories": [
+        "Functionality",
+        "Navigation",
+        "Organization"
+      ],
+      "priority": "P1",
+      "acceptance": "Save/open, share/open, embed and reload reproduce their documented state. Resetting area clears stale URL bounds. Private views resolve through authorization or are explicitly labeled display presets.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/widget/src/view.ts",
+        "apps/web/src/model.ts",
+        "apps/web/src/model.test.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A15",
+      "title": "Persist plans independently of map query results",
+      "categories": [
+        "Functionality",
+        "User flow",
+        "Quality"
+      ],
+      "priority": "P1",
+      "acceptance": "Changing layer, period, area or refresh does not silently erase stops. All stored entries are counted and removable. A ninth stop explains the limit. Reopened plans restore order and authorization scope.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/model.ts",
+        "apps/web/src/Planning.tsx",
+        "apps/ios/HeatKit/Sources/HeatKit/IntelligencePlans.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A16",
+      "title": "Make exports internally consistent and useful",
+      "categories": [
+        "Quality",
+        "Functionality",
+        "Data sets"
+      ],
+      "priority": "P1",
+      "acceptance": "Phase 1: a Seattle-only export has one market and a matching strongest result, and schema validation rejects inconsistent scope metadata. Phase 2, after A15: plan export includes every ordered stop or an explicit unresolved status.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/model.ts",
+        "apps/web/src/model.test.ts",
+        "apps/web/src/Planning.tsx"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A17",
+      "title": "Expose complete, prioritized evidence",
+      "categories": [
+        "UX/UI",
+        "Organization",
+        "Data sets"
+      ],
+      "priority": "P1",
+      "acceptance": "A fifth-position critical caveat remains visible. Every metric and reason can be opened. Source attribution is specific to the selected point/metric. Compact widgets retain stale, partial and insufficient-evidence states.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/components.tsx",
+        "apps/ios/Heat/Features/Map/IntelligenceLayersSheet.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A18",
+      "title": "Preserve navigation history and return context",
+      "categories": [
+        "Navigation",
+        "User flow",
+        "Organization"
+      ],
+      "priority": "P2",
+      "acceptance": "Planner \u2192 evidence \u2192 Back restores Planner, camera, selected market, filters and stops. Browser Back/Forward traverses meaningful states. Mobile navigation exposes the active destination programmatically.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/App.tsx",
+        "packages/widget/src/view.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A19",
+      "title": "Restore mobile save-view parity",
+      "categories": [
+        "Functionality",
+        "Layout design",
+        "User flow"
+      ],
+      "priority": "P2",
+      "acceptance": "At 360px and 390px, a user can name, save, reopen and delete a view without resizing or using desktop. The restored context matches the documented view contract.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/App.tsx",
+        "apps/web/src/styles.css"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A20",
+      "title": "Give mobile map/results transitions an accessibility model",
+      "categories": [
+        "UX/UI",
+        "Navigation",
+        "Quality"
+      ],
+      "priority": "P1",
+      "acceptance": "Keyboard and screen-reader users complete map \u2192 results \u2192 detail \u2192 same row \u2192 map without hidden focus. Expanded/current states are exposed. Increased text size and visible focus remain usable.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/components.tsx",
+        "apps/web/src/App.tsx",
+        "apps/web/src/styles.css"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A21",
+      "title": "Make compact widgets fit their documented dimensions",
+      "categories": [
+        "Layout design",
+        "Functionality",
+        "Quality"
+      ],
+      "priority": "P1",
+      "acceptance": "The documented 360px compact widget has no unintended page overflow or clipped controls at supported widths. 320/390/768/900px host widths and 360/460px heights have explicit, verified behavior.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/widget/src/index.ts",
+        "apps/web/src/styles.css"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A22",
+      "title": "Match widget controls and handoff to host capabilities",
+      "categories": [
+        "Functionality",
+        "User flow",
+        "Navigation"
+      ],
+      "priority": "P2",
+      "acceptance": "Unsupported controls are hidden or clearly explained before interaction. Expansion retains public area/time or authorized subject context. The selected layer is understandable without relying on icons alone.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/widget/src/index.ts",
+        "packages/widget/src/view.ts",
+        "apps/web/src/App.tsx"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A23",
+      "title": "Make heat colors and zero values truthful",
+      "categories": [
+        "Visual appeal",
+        "Data sets",
+        "Quality",
+        "UX/UI"
+      ],
+      "priority": "P1",
+      "acceptance": "Null and zero never create active heat. Fixtures at0/25/50/100, overlapping points and multiple zoom levels have documented, consistent interpretation across WebGL, fallback and native. City aggregates are clearly labeled as city-level.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/map-model.ts",
+        "apps/web/src/MapCanvas.tsx",
+        "apps/web/src/FlatMapCanvas.tsx",
+        "apps/ios/Heat/Features/Map/MapCanvas.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A24",
+      "title": "Resolve narrow-screen collisions and reduce stacked chrome",
+      "categories": [
+        "Layout design",
+        "UX/UI",
+        "Visual appeal"
+      ],
+      "priority": "P2",
+      "acceptance": "At320/360/390/430px and landscape, essential controls never overlap or obscure attribution. All layers remain discoverable. Map/list transitions and keyboard opening preserve a reachable primary action.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/styles.css",
+        "apps/web/src/App.tsx"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A25",
+      "title": "Improve typography, contrast and touch areas",
+      "categories": [
+        "Visual appeal",
+        "UX/UI",
+        "Layout design"
+      ],
+      "priority": "P2",
+      "acceptance": "Normal informative text meets 4.5:1 and large text 3:1. Target-size/spacing checks pass with applicable exceptions documented. Primary mobile actions meet the product 44px goal.200% text and native Dynamic Type remain usable.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/styles.css",
+        "apps/web/src/components.tsx"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A26",
+      "title": "Share semantic tokens while preserving brand character",
+      "categories": [
+        "Visual appeal",
+        "Organization",
+        "UX/UI"
+      ],
+      "priority": "P2",
+      "acceptance": "The same layer retains its name and meaning across all surfaces. Theme changes affect surrounding UI without changing score interpretation. Empty, loading, error and selected states have designed variants in all three themes.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/intelligence/src/registry.ts",
+        "apps/web/src/styles.css",
+        "apps/ios/HeatKit/Sources/HeatKit/Intelligence.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A27",
+      "title": "Bring native intelligence evidence to parity",
+      "categories": [
+        "Functionality",
+        "UX/UI",
+        "Data sets"
+      ],
+      "priority": "P1",
+      "acceptance": "The same authorized response shows matching values, measured dates, quality and provenance on web and native. Market selection opens useful detail. Actual-device accessibility and navigation checks pass before mobile release.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/ios/HeatKit/Sources/HeatKit/Intelligence.swift",
+        "apps/ios/Heat/Features/Map/IntelligenceLayersSheet.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": [
+        "Run physical-device accessibility and navigation checks with matching authorized web/native evidence before mobile release."
+      ]
+    },
+    {
+      "id": "A28",
+      "title": "Preserve recoverable errors and share viewport constraints",
+      "categories": [
+        "Quality",
+        "Navigation",
+        "Functionality"
+      ],
+      "priority": "P2",
+      "acceptance": "401/403/409/422/429/timeout/offline fixtures show distinct useful recovery. The native/API boundary cases 0,80,10,89 and-150,-40,150,50 agree. Unsupported views prompt zoom or supported-area correction.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/widget/src/errors.ts",
+        "packages/intelligence/src/registry.ts",
+        "apps/ios/HeatKit/Sources/HeatKit/APIClient.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A29",
+      "title": "Validate dense maps and real-device performance",
+      "categories": [
+        "Quality",
+        "Layout design",
+        "Navigation"
+      ],
+      "priority": "P2",
+      "acceptance": "Representative 100/500/2,000-point fixtures remain selectable and navigable. Selected item and list position survive cluster expansion. Record device/network, load time and interaction responsiveness; set and enforce budgets from that baseline.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/map-model.ts",
+        "apps/web/src/map-model.test.ts",
+        "apps/web/src/dense-fixtures.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": [
+        "Measure real-device rendering, network load and memory; current benchmark measures JavaScript preparation only."
+      ]
+    },
+    {
+      "id": "A30",
+      "title": "Manage geographic coverage explicitly",
+      "categories": [
+        "Data sets",
+        "Organization",
+        "UX/UI"
+      ],
+      "priority": "P2",
+      "acceptance": "A tenth-market import has an actionable result. The map distinguishes unsupported coverage, no source connection, insufficient/privacy-suppressed evidence and measured zero. City and metro definitions are visible and consistently applied.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/api/migrations/0025_intelligence_operations.sql",
+        "apps/api/src/modules/intelligence/operations.ts",
+        "packages/intelligence/src/types.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": []
+    },
+    {
+      "id": "A31",
+      "title": "Operate real source connections with visible sync health",
+      "categories": [
+        "Data sets",
+        "Functionality",
+        "Organization"
+      ],
+      "priority": "P1",
+      "acceptance": "A real workspace completes authorize \u2192 import \u2192 reconcile \u2192 display \u2192 correction \u2192 revoke with visible status. Counts reconcile to the source report. Repeated or late deliveries preserve the receipt/correction invariants.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/api/src/modules/intelligence/operations.ts",
+        "apps/api/migrations/0025_intelligence_operations.sql",
+        "apps/web/src/Connections.tsx"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": [
+        "Connect production exporter scheduling and report actual source runs."
+      ]
+    },
+    {
+      "id": "A32",
+      "title": "Turn market inspection into a usable tour decision",
+      "categories": [
+        "Functionality",
+        "User flow",
+        "Organization"
+      ],
+      "priority": "P2",
+      "acceptance": "An authorized artist can compare candidate markets on consistent evidence, explain why each stop was chosen, retain the plan and open a real downstream planning workflow. Missing costs or venue availability remain explicit.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "apps/web/src/Planning.tsx",
+        "apps/web/src/model.ts",
+        "apps/ios/HeatKit/Sources/HeatKit/IntelligencePlans.swift"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": [
+        "Direct Tourify draft creation remains gated on a verified destination and write-authority contract; ordered exports are implemented."
+      ]
+    },
+    {
+      "id": "A33",
+      "title": "Validate forecasts before presenting popularity predictions",
+      "categories": [
+        "Functionality",
+        "Data sets",
+        "Quality"
+      ],
+      "priority": "P3",
+      "acceptance": "A forecast has an explicit target, horizon, model version, historical evaluation and uncertainty. Insufficient data produces no prediction. It beats or transparently matches an agreed simple baseline before being labeled predictive.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        "packages/intelligence/src/forecast-evaluation.ts",
+        "packages/intelligence/src/forecast-evaluation.test.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": [
+        "Evaluate authorized historical payment/outcome data; no calibrated forecast is promoted by fixture results."
+      ]
+    },
+    {
+      "id": "A34",
+      "title": "Organize implementation around contracts and behavioral quality gates",
+      "categories": [
+        "Organization",
+        "Quality"
+      ],
+      "priority": "P2",
+      "acceptance": "The reproduced failures become explicit regression cases. Shared contract fixtures run across API/SDK/native. Primary journeys pass at supported sizes and keyboard/screen-reader settings. User-study observations are recorded separately from heuristic judgments and test counts.",
+      "software_status": "implemented",
+      "implementation_paths": [
+        ".github/workflows/ci.yml",
+        "apps/web/src/model.test.ts",
+        "apps/api/test/identity.database.test.ts",
+        "packages/widget/src/host-binding.test.ts"
+      ],
+      "verification_status": "local_regressions_passed; exact_commit_ci_attached_to_pr",
+      "external_gates": [
+        "Run formative sessions with real visitors, artists and organizers and record screen-reader/device results separately."
+      ]
+    }
+  ],
+  "verification": {
+    "local_tests": {
+      "api": 170,
+      "intelligence": 53,
+      "widget_host_bridge": 119,
+      "web": 29,
+      "api_contracts": 4,
+      "config": 4,
+      "total": 379
+    },
+    "typecheck": "passed_all_typescript_workspaces",
+    "production_dependency_audit": "zero_vulnerabilities",
+    "identity_migration_rollback_reapply": "passed_isolated_postgres",
+    "native_verification": "Authoritative macOS build/test/archive results are attached to the implementation commit on PR #4.",
+    "pr": "https://github.com/KyleQD/heat/pull/4",
+    "external_gates_are_not_completed_by_automated_tests": true
+  }
+}

@@ -11,6 +11,7 @@ import { metrics } from "../../plugins/metrics.js";
 import { RATE_LIMITS } from "../../lib/limits.js";
 import { invalidRequest } from "../../lib/errors.js";
 import type { PgPoolLike } from "../types.js";
+import { registerLogisticsReviewRoutes } from "../events/logisticsReviews.js";
 
 const FORBIDDEN_ANALYTICS_KEYS = new Set([
   "lat", "lng", "latitude", "longitude", "originlat", "originlng", "coord",
@@ -111,6 +112,8 @@ export function registerSystemRoutes(app: FastifyInstance, db: PgPoolLike): void
     }
   }
 
+  registerLogisticsReviewRoutes(app, db, requireAdmin);
+
   app.get("/v1/config", async () => ({
     flags: await effectiveFlags(),
     cities: CITIES.map((c) => ({
@@ -156,6 +159,7 @@ export function registerSystemRoutes(app: FastifyInstance, db: PgPoolLike): void
     const outcome = await orchestrateTicketmasterIngestion(db, {
       apiKey: process.env.TICKETMASTER_API_KEY,
       dryRun: b?.dryRun === true,
+      onCanonicalChange:()=>app.mapCache.invalidateAll(),
     });
     return outcome;
   });

@@ -55,7 +55,7 @@ export function registerEventRoutes(app: FastifyInstance, db: PgPoolLike): void 
 
     const ev = await db.query<{
       created_by: string | null;
-      starts_at: Date;
+      starts_at: Date | null;
       ends_at: Date | null;
     }>(
       "SELECT created_by, starts_at, ends_at FROM events WHERE id = $1 AND deleted_at IS NULL",
@@ -77,7 +77,7 @@ export function registerEventRoutes(app: FastifyInstance, db: PgPoolLike): void 
       sets.push(`${col} = $${params.length}`);
     };
 
-    let startsAt = new Date(row.starts_at);
+    let startsAt = row.starts_at == null ? null : new Date(row.starts_at);
     let endsAt = row.ends_at ? new Date(row.ends_at) : null;
     if (typeof b.title === "string") {
       const title = b.title.trim();
@@ -91,12 +91,17 @@ export function registerEventRoutes(app: FastifyInstance, db: PgPoolLike): void 
     if (typeof b.startsAt === "string") startsAt = new Date(b.startsAt);
     if (typeof b.endsAt === "string") endsAt = new Date(b.endsAt);
     if (b.startsAt != null || b.endsAt != null) {
-      if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt?.getTime() ?? 0)) {
+      if (startsAt == null || Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt?.getTime() ?? 0)) {
         throw invalidRequest("times");
       }
       if (endsAt && endsAt < startsAt) throw invalidRequest("endsAt must be >= startsAt");
       push("starts_at", startsAt);
       push("ends_at", endsAt);
+      push("starts_at_precision", "exact");
+      push("logistics_override", true);
+      // Preserve the event's local-date projection when an organizer changes
+      // the exact instant. PostgreSQL applies the canonical event timezone.
+      sets.push(`starts_local_date = ($${params.indexOf(startsAt) + 1}::timestamptz AT TIME ZONE timezone)::date`);
     }
     if (typeof b.ticketUrl === "string" || b.ticketUrl === null) {
       const url = b.ticketUrl as string | null;
@@ -107,7 +112,7 @@ export function registerEventRoutes(app: FastifyInstance, db: PgPoolLike): void 
 
     params.push(id);
     await db.query(
-      `UPDATE events SET ${sets.join(", ")}, updated_at = now() WHERE id = $${params.length}`,
+      `UPDATE events SET ${sets.join(", ")}, updated_at = now(), source_observed_at=now() WHERE id = $${params.length}`,
       params,
     );
     await recalculateEventHeat(db, id).catch(() => undefined);

@@ -19,6 +19,10 @@ const envSchema = z
     // server-to-server ingestion stay disabled until storage/account linkage is ready.
     HEAT_INTELLIGENCE_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
     HEAT_INTELLIGENCE_CONNECTORS: z.string().max(100_000).optional(),
+    // Distinct from ingestion credentials. Only the server identity broker uses
+    // this restricted role; regular heat_api cannot provision memberships.
+    HEAT_IDENTITY_ISSUERS: z.string().max(100_000).optional(),
+    HEAT_IDENTITY_DATABASE_URL: z.string().min(1).optional(),
     // HEAT-C003 — optional shared cache; absent = single-node in-memory mode.
     REDIS_URL: z.string().optional(),
     // HEAT-C007 — injected by CI into images so /v1/health reports provenance.

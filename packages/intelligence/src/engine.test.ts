@@ -251,14 +251,16 @@ describe("comparable change and opportunity scoring", () => {
     expect(dataset([observation({ value: 0 }), prior], "momentum").points[0]?.trendPct).toBe(0);
   });
 
-  it("requires two distinct signal types, not two versions of audience engagement", () => {
+  it("requires all three evidence families for the v2 composite while retaining partial metrics", () => {
     const audience = observation({ metric: "listeners", value: 1_000 });
     expect(dataset([audience], "opportunity").points[0]?.score).toBeNull();
     const streams = observation({ metric: "streams", value: 10_000 });
     const views = observation({ id: "views", sourceRecordId: "views", metric: "views", value: 20_000 });
     expect(dataset([streams, views], "opportunity").points[0]?.score).toBeNull();
     const tickets = observation({ id: "tickets", sourceRecordId: "tickets", value: 300 });
-    const result = dataset([audience, tickets], "opportunity");
+    expect(dataset([audience,tickets],"opportunity").points[0]?.score).toBeNull();
+    const interest=observation({id:"interest",sourceRecordId:"interest",metric:"event_interest",value:100});
+    const result = dataset([audience, tickets,interest], "opportunity");
     expect(result.points[0]?.score).toBeGreaterThan(0);
     expect(result.points[0]?.score).toBeLessThanOrEqual(100);
     expect(result.points[0]?.reasons.join(" ")).toContain("not a sellout probability");

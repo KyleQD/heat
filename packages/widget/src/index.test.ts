@@ -12,7 +12,7 @@ const dataset = (layer = "events", mode = "live") => ({
 describe("embed boundaries", () => {
   it("defaults to live and serializes only supported display settings", () => {
     const url = new URL(buildHeatEmbedURL("https://heat.test/", { theme: "flow" }));
-    expect(Object.fromEntries(url.searchParams)).toEqual({ layer: "events", period: "7d", embed: "1", theme: "flow", size: "compact", mode: "live" });
+    expect(Object.fromEntries(url.searchParams)).toEqual({ v: "2", task: "discover", section: "explore", layer: "events", period: "7d", embed: "1", theme: "flow", size: "compact", mode: "live", allowLocation: "0", expand: "1" });
   });
   it("requires explicit demo selection", () => {
     expect(new URL(buildHeatEmbedURL("https://heat.test/", { mode: "demo", layer: "listeners" })).searchParams.get("mode")).toBe("demo");

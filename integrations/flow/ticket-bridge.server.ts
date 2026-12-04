@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { GEOGRAPHIES, type Metric, type SubjectType } from "@heat/intelligence";
+import { GEOGRAPHIES, METRIC_DEFINITIONS, type MetricDefinitionId, type Metric, type SubjectType } from "@heat/intelligence";
 
 const DAY = 86_400_000;
 const MAX_VALUE = 1_000_000_000;
@@ -69,11 +69,19 @@ export interface NativeAggregateInput {
   value: number;
   sampleSize: number | null;
   evidence: "observed" | "reported" | "estimated";
+  metricDefinition?: MetricDefinitionId;
+  coverage?: InventoryCoverage;
+}
+export interface InventoryCoverage { kind: "total" | "allocation"; id: string }
+export interface NativeAggregateWithdrawal {
+  sourceRecordId: string; metric: Metric; subjectType: SubjectType; subjectId: string; geographyId: string;
+  periodStart: string; periodEnd: string; observedAt: string; reason: string; coverage?: InventoryCoverage;
 }
 export interface NativeAggregateBatch {
   workspaceId: string;
   sourceId: "tourify" | "flow";
   observations: NativeAggregateInput[];
+  withdrawals?: NativeAggregateWithdrawal[];
 }
 export interface TicketBridgePlan {
   batches: NativeAggregateBatch[];
@@ -102,6 +110,11 @@ function timestamp(value: string): number {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)) {
     invalid("INVALID_TIME", "Use an explicit ISO timestamp with timezone.");
   }
+  const fields = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/u)!;
+  const [year, month, day, hour, minute, second] = fields.slice(1).map(Number) as [number, number, number, number, number, number];
+  const calendar = new Date(0); calendar.setUTCFullYear(year, month - 1, day); calendar.setUTCHours(hour, minute, second, 0);
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day
+    || hour > 23 || minute > 59 || second > 59) invalid("INVALID_TIME", "Use a valid calendar date and time.");
   const time = Date.parse(value);
   if (!Number.isFinite(time)) invalid("INVALID_TIME", "Invalid observation time.");
   return time;
@@ -153,7 +166,7 @@ export function buildTicketAggregatePlan(input: {
   const { authority, events, snapshot } = input;
   if (!UUID.test(authority.workspaceId)) invalid("INVALID_WORKSPACE", "A valid workspace is required.");
   if (authority.subjectType !== "event" && authority.subjectType !== "artist") invalid("INVALID_SUBJECT_TYPE", "Ticket exports require an event or reporting-artist scope.");
-  if (!snapshot.complete) invalid("INCOMPLETE_SNAPSHOT", "Do not publish partial pages as complete aggregate windows.");
+  if (snapshot.complete !== true) invalid("INCOMPLETE_SNAPSHOT", "Do not publish partial pages as complete aggregate windows.");
   if (events.length > 500 || snapshot.rows.length > 100_000 || authority.subjectIds.length > 500) invalid("INPUT_TOO_LARGE", "Narrow the authorized event/time slice before exporting.");
   const start = timestamp(snapshot.windowStart), end = timestamp(snapshot.windowEnd);
   const observed = timestamp(snapshot.observedAt), now = timestamp(input.now);
@@ -245,10 +258,12 @@ export function buildTicketAggregatePlan(input: {
     // Window identity survives corrections; immutable receipt revision changes.
     // Canonical table namespaces are included in the digest even for artist groups.
     const identity = [authority.workspaceId, "tourify", metric, authority.subjectType, group.subjectId, group.geographyId, periodStart, periodEnd];
-    const revision = digest([...identity, group.eventKeys, observedAt, value, evidence]);
+    const metricDefinition: MetricDefinitionId = metric === "tickets_sold" ? "net-paid-orders-created-v1" : "ticket-capacity-snapshot-v1";
+    const coverage: InventoryCoverage = { kind: "total", id: "canonical" };
+    const revision = digest([...identity, group.eventKeys, observedAt, value, evidence, metricDefinition, coverage]);
     observations.push({ sourceRecordId: `tourify-ts-v1:${digest(identity).slice(0, 24)}:${revision.slice(0, 40)}`,
       metric, subjectType: authority.subjectType, subjectId: group.subjectId, geographyId: group.geographyId,
-      periodStart, periodEnd, observedAt, value, sampleSize: null, evidence });
+      periodStart, periodEnd, observedAt, value, sampleSize: null, evidence, metricDefinition, coverage });
   }
   for (const group of [...groups.values()].sort((a, b) => compareIds(JSON.stringify([a.subjectId, a.geographyId]), JSON.stringify([b.subjectId, b.geographyId])))) {
     for (const [day, quantity] of group.daily) { add(group, "tickets_sold", day, quantity); diagnostics.dailySalesObservations += 1; }
@@ -262,44 +277,116 @@ export function buildTicketAggregatePlan(input: {
   return { batches, diagnostics };
 }
 
-export interface NativeIngestCredential {
-  token: string;
+export interface NativeIngestScope {
   sourceId: "tourify" | "flow";
   workspaceId: string;
   subjectType: SubjectType;
   subjectIds: readonly string[];
+  /** Only IDs provisioned on this connector; never inferred from event names. */
+  allocationIds?: readonly string[];
 }
-export interface NativeIngestResult { accepted: number; duplicates: number; corrected: number; receivedAt: string; sourceId: string; workspaceId: string }
+export interface NativeIngestCredential extends NativeIngestScope { token: string }
+export interface NativeIngestResult { accepted: number; duplicates: number; corrected: number; withdrawn: number; receivedAt: string; sourceId: string; workspaceId: string }
 
 /** Strict sender validator rejects extra fields, including raw user/coordinate payloads. */
-export function validateNativeAggregateBatch(batch: NativeAggregateBatch, credential: NativeIngestCredential, now: string): void {
+export function validateNativeAggregateBatch(batch: NativeAggregateBatch, credential: NativeIngestScope, now: string): void {
   const keys = (value: object, expected: readonly string[]) => {
-    if (Object.keys(value).some(key => !expected.includes(key))) invalid("UNAPPROVED_FIELD", "Only approved aggregate fields may be transmitted.");
+    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !expected.includes(key))) invalid("UNAPPROVED_FIELD", "Only approved aggregate fields may be transmitted.");
   };
-  keys(batch, ["workspaceId", "sourceId", "observations"]);
+  keys(batch, ["workspaceId", "sourceId", "observations", "withdrawals"]);
   if (!UUID.test(batch.workspaceId) || batch.workspaceId !== credential.workspaceId || batch.sourceId !== credential.sourceId
     || !Object.hasOwn(SOURCE_METRICS, batch.sourceId)) invalid("CONNECTOR_SCOPE_DENIED", "The batch does not match the provisioned connector scope.");
-  if (!Array.isArray(batch.observations) || batch.observations.length < 1 || batch.observations.length > MAX_BATCH_ROWS) invalid("BATCH_TOO_LARGE", "Send between 1 and 500 aggregate rows per request.");
+  if (!Array.isArray(batch.observations) || (batch.withdrawals !== undefined && !Array.isArray(batch.withdrawals))) invalid("INVALID_BATCH", "Supply arrays of approved observations and withdrawals.");
+  const operations = [...batch.observations, ...(batch.withdrawals ?? [])];
+  if (operations.length < 1 || operations.length > MAX_BATCH_ROWS) invalid("BATCH_TOO_LARGE", "Send between 1 and 500 total observations and withdrawals per atomic request.");
   const nowMs = timestamp(now), sources = new Set<string>(), natural = new Set<string>();
-  for (const row of batch.observations) {
-    keys(row, ["sourceRecordId", "metric", "subjectType", "subjectId", "geographyId", "periodStart", "periodEnd", "observedAt", "value", "sampleSize", "evidence"]);
+  for (const row of operations) {
+    const withdrawal = "reason" in row;
+    if (withdrawal ? !batch.withdrawals?.includes(row) : !batch.observations.includes(row)) invalid("INVALID_BATCH", "Keep observation and withdrawal operations in their respective arrays.");
+    const identityFields = ["sourceRecordId", "metric", "subjectType", "subjectId", "geographyId", "periodStart", "periodEnd", "observedAt", "coverage"];
+    keys(row, [...identityFields, ...(withdrawal ? ["reason"] : ["value", "sampleSize", "evidence", "metricDefinition"])]);
     identifier(row.sourceRecordId); identifier(row.subjectId);
     if (!["artist", "event", "venue", "market"].includes(row.subjectType)
       || row.subjectType !== credential.subjectType || !credential.subjectIds.includes(row.subjectId) || !SOURCE_METRICS[batch.sourceId].includes(row.metric)) {
       invalid("CONNECTOR_SCOPE_DENIED", "The aggregate is outside the connector's subject or metric scope.");
     }
     if (!CITY_IDS.has(row.geographyId)) invalid("UNKNOWN_GEOGRAPHY", "Only approved canonical cities may be transmitted.");
-    count(row.value);
-    if (row.sampleSize !== null) count(row.sampleSize);
-    if (!["observed", "reported", "estimated"].includes(row.evidence)) invalid("INVALID_EVIDENCE", "An explicit evidence type is required.");
+    if (row.coverage !== undefined) {
+      keys(row.coverage, ["kind", "id"]); identifier(row.coverage.id);
+      if (row.coverage.kind === "total" ? row.coverage.id !== "canonical"
+        : row.coverage.kind !== "allocation" || !credential.allocationIds?.includes(row.coverage.id)) {
+        invalid("COVERAGE_SCOPE_DENIED", "Totals use canonical coverage; allocations require explicitly provisioned IDs.");
+      }
+    }
+    if (withdrawal) {
+      if (typeof row.reason !== "string" || row.reason.trim().length < 1 || row.reason.trim().length > 240) invalid("INVALID_WITHDRAWAL", "Supply a brief non-personal reason for this withdrawal.");
+    } else {
+      count(row.value);
+      if (row.sampleSize !== null) count(row.sampleSize);
+      if (!["observed", "reported", "estimated"].includes(row.evidence)) invalid("INVALID_EVIDENCE", "An explicit evidence type is required.");
+      if (row.metricDefinition !== undefined && !METRIC_DEFINITIONS.some(def => def.id === row.metricDefinition && def.metric === row.metric)) invalid("INVALID_METRIC_DEFINITION", "The registered definition must match the metric.");
+      if ((row.metric === "listeners" || row.metric === "presence") && row.sampleSize === null) invalid("MISSING_SAMPLE", "Audience aggregates need a supporting sample size.");
+    }
     const start = timestamp(row.periodStart), end = timestamp(row.periodEnd), observed = timestamp(row.observedAt);
     if (start >= end || end > observed || observed > nowMs || end - start > 31 * DAY || start < nowMs - 400 * DAY) invalid("INVALID_WINDOW", "Invalid or incomplete aggregate window.");
-    if ((row.metric === "listeners" || row.metric === "presence") && row.sampleSize === null) invalid("MISSING_SAMPLE", "Audience aggregates need a supporting sample size.");
     if (row.metric === "presence" && (start % 3_600_000 !== 0 || end % 3_600_000 !== 0 || end - start !== 3_600_000)) invalid("INVALID_WINDOW", "Presence requires exactly one completed UTC hour.");
-    const key = JSON.stringify([row.metric, row.subjectType, row.subjectId, row.geographyId, start, end]);
+    const key = aggregateKey(row);
     if (sources.has(row.sourceRecordId) || natural.has(key)) invalid("DUPLICATE_AGGREGATE", "Each receipt and natural aggregate window may occur only once in a batch.");
     sources.add(row.sourceRecordId); natural.add(key);
   }
+}
+
+function aggregateKey(row: NativeAggregateInput | NativeAggregateWithdrawal): string {
+  return JSON.stringify([row.metric, row.subjectType, row.subjectId, row.geographyId, timestamp(row.periodStart), timestamp(row.periodEnd), row.coverage?.kind ?? "total", row.coverage?.id ?? "canonical"]);
+}
+
+/**
+ * An atomic replacement of an explicitly supplied, trusted export slice.
+ * Previous rows must come from the host's persisted successful export ledger;
+ * replacements must be a complete recomputation of the same authorized slice.
+ * Removed natural keys become permanent tombstones, not measured zeroes. Keep
+ * the exact returned batch for retries. Restoring a withdrawn key is unsupported.
+ */
+export function buildAggregateRemap(input: {
+  previous: readonly NativeAggregateBatch[];
+  replacement: readonly NativeAggregateBatch[];
+  authority: NativeIngestScope;
+  observedAt: string;
+  reason: string;
+  now: string;
+}): NativeAggregateBatch {
+  const observed = timestamp(input.observedAt), now = timestamp(input.now);
+  if (observed > now || !input.reason.trim() || input.reason.trim().length > 240) invalid("INVALID_WITHDRAWAL", "Supply a completed revision time and a brief non-personal reason.");
+  if (!input.previous.length) invalid("MISSING_EXPORT_LEDGER", "A remap needs the exact previously acknowledged aggregate slice.");
+  const old = new Map<string, NativeAggregateInput>(), replacement = new Map<string, NativeAggregateInput>();
+  for (const [batches, target] of [[input.previous, old], [input.replacement, replacement]] as const) {
+    for (const batch of batches) {
+      if (batch.withdrawals?.length) invalid("INVALID_REMAP", "Supply current aggregate rows, not a prior withdrawal batch.");
+      validateNativeAggregateBatch(batch, input.authority, input.now);
+      for (const row of batch.observations) {
+        const key = aggregateKey(row);
+        if (target.has(key)) invalid("DUPLICATE_AGGREGATE", "The export slice contains duplicate current aggregates.");
+        if (target === old && timestamp(row.observedAt) >= observed) invalid("STALE_REVISION", "A remap must be strictly later than every previous observation.");
+        if (target === replacement && timestamp(row.observedAt) !== observed) invalid("REVISION_MISMATCH", "Recompute replacement observations at the declared remap time.");
+        target.set(key, row);
+      }
+    }
+  }
+  const withdrawals: NativeAggregateWithdrawal[] = [];
+  for (const [key, row] of [...old].sort(([a], [b]) => compareIds(a, b))) {
+    if (replacement.has(key)) continue;
+    const observedAt = iso(observed), reason = input.reason.trim();
+    const identity = [input.authority.workspaceId, input.authority.sourceId, key, row.sourceRecordId, observedAt, reason];
+    withdrawals.push({ sourceRecordId: `withdraw-v1:${digest(identity)}`, metric: row.metric,
+      subjectType: row.subjectType, subjectId: row.subjectId, geographyId: row.geographyId,
+      periodStart: row.periodStart, periodEnd: row.periodEnd, observedAt, reason,
+      coverage: row.coverage ?? { kind: "total", id: "canonical" } });
+  }
+  const batch: NativeAggregateBatch = { workspaceId: input.authority.workspaceId, sourceId: input.authority.sourceId,
+    observations: [...replacement].sort(([a], [b]) => compareIds(a, b)).map(([, row]) => ({ ...row, ...(row.coverage ? { coverage: { ...row.coverage } } : {}) })), withdrawals };
+  validateNativeAggregateBatch(batch, input.authority, input.now);
+  if (new TextEncoder().encode(JSON.stringify(batch)).byteLength > MAX_BATCH_BYTES) invalid("BATCH_TOO_LARGE", "The atomic remap exceeds the API byte limit. Narrow the explicit ledger slice.");
+  return batch;
 }
 
 /** No automatic retries. Re-send the exact prepared batch after a transient failure. */
@@ -310,13 +397,15 @@ export function createNativeAggregateSender(config: {
   if (typeof window !== "undefined") invalid("SERVER_ONLY", "Aggregate ingestion must run on the server.");
   // Capture scope once; callers cannot mutate an already-created sender into a
   // different tenant/credential while an export is in progress.
-  const credential: NativeIngestCredential = { ...config.credential, subjectIds: [...config.credential.subjectIds] };
+  const credential: NativeIngestCredential = { ...config.credential, subjectIds: [...config.credential.subjectIds],
+    ...(config.credential.allocationIds ? { allocationIds: [...config.credential.allocationIds] } : {}) };
   const origin = new URL(config.apiOrigin);
   if (origin.protocol !== "https:" || origin.pathname !== "/" || origin.search || origin.hash || origin.username || origin.password) {
     invalid("INVALID_ORIGIN", "Configure a fixed HTTPS API origin without credentials, path or query.");
   }
   if (!/^[\x21-\x7e]{32,512}$/u.test(credential.token) || !UUID.test(credential.workspaceId)
     || !Object.hasOwn(SOURCE_METRICS, credential.sourceId) || !["artist", "event", "venue", "market"].includes(credential.subjectType)
+    || credential.allocationIds?.some(id => !ID.test(id))
     || credential.subjectIds.length < 1 || credential.subjectIds.length > 500 || credential.subjectIds.some(id => !ID.test(id))) {
     invalid("INVALID_CREDENTIAL", "A provisioned server connector credential with explicit scope is required.");
   }
@@ -337,10 +426,10 @@ export function createNativeAggregateSender(config: {
       if (!response.ok) invalid(response.status === 409 ? "INGEST_CONFLICT" : "INGEST_REJECTED", "HEAT rejected the aggregate batch. Review scope or revision metadata before an explicit retry.");
       const result = await response.json() as NativeIngestResult;
       if (result.workspaceId !== batch.workspaceId || result.sourceId !== batch.sourceId
-        || ![result.accepted, result.duplicates, result.corrected].every(value => Number.isSafeInteger(value) && value >= 0)
-        || result.accepted + result.duplicates !== batch.observations.length || result.corrected > result.accepted
+        || ![result.accepted, result.duplicates, result.corrected, result.withdrawn].every(value => Number.isSafeInteger(value) && value >= 0)
+        || result.accepted + result.withdrawn + result.duplicates !== batch.observations.length + (batch.withdrawals?.length ?? 0) || result.corrected > result.accepted
         || !Number.isFinite(Date.parse(result.receivedAt))) invalid("INVALID_RECEIPT", "HEAT returned an invalid ingestion receipt.");
-      return { accepted: result.accepted, duplicates: result.duplicates, corrected: result.corrected,
+      return { accepted: result.accepted, duplicates: result.duplicates, corrected: result.corrected, withdrawn: result.withdrawn,
         receivedAt: result.receivedAt, sourceId: result.sourceId, workspaceId: result.workspaceId };
     } catch (error) {
       if (error instanceof TicketBridgeError) throw error;

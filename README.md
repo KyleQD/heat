@@ -7,6 +7,8 @@ audience, momentum, tour-opportunity, and aggregate community layers.
 
 ## December 2026 platform expansion
 
+- [Audit implementation](docs/AUDIT_IMPLEMENTATION_2026-12-04.md): all 34
+  recommendations, verification evidence and remaining environment activation gates.
 - [Platform master plan](docs/HEAT_PLATFORM_MASTER_PLAN.md): product scope,
   source feasibility, architecture, interpretation, privacy, and rollout gates.
 - [Implementation report](docs/HEAT_IMPLEMENTATION_REPORT.md): what is built,

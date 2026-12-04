@@ -1,4 +1,8 @@
-import { LAYER_IDS, PERIODS, type HeatDataset, type LayerId, type Period } from "@heat/intelligence";
+import { LAYER_IDS, PERIODS, VIEWPORT_LIMITS, type HeatDataset, type LayerId, type Period } from "@heat/intelligence";
+import { HeatClientError, heatTransportError, readHeatError } from "./errors.js";
+import { parseHeatView, serializeHeatView, type HeatTask, type HeatSection } from "./view.js";
+export { HeatClientError, heatErrorFromPayload, heatTransportError, readHeatError, type HeatErrorCode, type HeatRecoveryAction } from "./errors.js";
+export { parseHeatView, serializeHeatView, buildShareURL, buildExpandURL, type HeatViewState, type HeatTask, type HeatSection } from "./view.js";
 
 export type { HeatDataset, HeatPoint, HeatLayer, HeatSource, LayerId, Period } from "@heat/intelligence";
 export type HeatTheme = "heat" | "flow" | "tourify";
@@ -20,10 +24,18 @@ export interface HeatEmbedOptions extends HeatMapQuery {
   size?: "compact" | "full";
   /** Explicit demo selection is required; live is always the default. */
   mode?: HeatMode;
+  task?: HeatTask;
+  section?: HeatSection;
+  resultBounds?: HeatBounds;
+  search?: string;
+  confidence?: "all" | "high";
+  selection?: string;
+  /** Capabilities must be granted deliberately by the host, never inferred from the theme. */
+  capabilities?: { location?: boolean; expand?: boolean };
 }
 
 const QUERY_KEYS = ["layer", "period", "bbox", "zoom", "workspaceId", "subjectId", "subjectType"] as const;
-const EMBED_KEYS = [...QUERY_KEYS, "theme", "size", "mode"];
+const EMBED_KEYS = [...QUERY_KEYS, "theme", "size", "mode", "task", "section", "resultBounds", "search", "confidence", "selection", "capabilities"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function allowedKeys(value: object, allowed: readonly string[]): void {
@@ -61,15 +73,17 @@ export function serializeHeatMapQuery(query: HeatMapQuery = {}): URLSearchParams
   const params = new URLSearchParams({ layer, period });
   if (query.bbox !== undefined) {
     const b = query.bbox;
+    const width = layer === "events" ? VIEWPORT_LIMITS.eventsLongitudeSpan : VIEWPORT_LIMITS.privateLongitudeSpan;
+    const height = layer === "events" ? VIEWPORT_LIMITS.eventsLatitudeSpan : VIEWPORT_LIMITS.privateLatitudeSpan;
     if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)
-      || b[0] < -180 || b[2] > 180 || b[1] < -85 || b[3] > 85 || b[0] >= b[2] || b[1] >= b[3]
-      || b[2] - b[0] > 100 || b[3] - b[1] > 65) {
-      throw new TypeError("Invalid HEAT bounds; use an ordered region within 100° longitude and 65° latitude, between ±85° latitude.");
+      || b[0] < -VIEWPORT_LIMITS.longitude || b[2] > VIEWPORT_LIMITS.longitude || b[1] < -VIEWPORT_LIMITS.latitude || b[3] > VIEWPORT_LIMITS.latitude || b[0] >= b[2] || b[1] >= b[3]
+      || b[2] - b[0] > width || b[3] - b[1] > height) {
+      throw new TypeError(`Invalid HEAT bounds; use an ordered region within ${width}° longitude and ${height}° latitude, between ±${VIEWPORT_LIMITS.latitude}° latitude.`);
     }
     params.set("bbox", b.join(","));
   }
   if (query.zoom !== undefined) {
-    if (!Number.isFinite(query.zoom) || query.zoom < 0 || query.zoom > 22) throw new TypeError("Invalid HEAT zoom");
+    if (!Number.isFinite(query.zoom) || query.zoom < VIEWPORT_LIMITS.minZoom || query.zoom > VIEWPORT_LIMITS.maxZoom) throw new TypeError("Invalid HEAT zoom");
     params.set("zoom", String(query.zoom));
   }
   if (query.workspaceId !== undefined) {
@@ -120,19 +134,27 @@ export function parseHeatMapQuery(params: URLSearchParams): HeatMapQuery {
 /** Public URL contains display choices and identifiers only; never auth material. */
 export function buildHeatEmbedURL(baseURL: string, options: HeatEmbedOptions = {}): string {
   allowedKeys(options, EMBED_KEYS);
-  const { theme = "heat", size = "compact", mode = "live", ...query } = options;
+  const { theme = "heat", size = "compact", mode = "live", task, section, resultBounds, search, confidence, selection, capabilities = {}, ...query } = options;
   enumValue(theme, ["heat", "flow", "tourify"], "theme");
   enumValue(size, ["compact", "full"], "size");
   enumValue(mode, ["live", "demo"], "mode");
   if (mode === "live" && (query.layer ?? "events") !== "events" && query.subjectType === undefined) {
     throw new TypeError("Private live HEAT widgets require a subject type.");
   }
+  allowedKeys(capabilities, ["location", "expand"]);
+  if (Object.values(capabilities).some(value => typeof value !== "boolean")) throw new TypeError("Invalid HEAT host capability");
+  const view = parseHeatView(serializeHeatMapQuery(query));
+  Object.assign(view, { theme, mode }, task === undefined ? {} : { task }, section === undefined ? {} : { section },
+    resultBounds === undefined ? {} : { resultBounds }, search === undefined ? {} : { search },
+    confidence === undefined ? {} : { confidence }, selection === undefined ? {} : { selection });
   const url = safeBaseURL(baseURL);
-  url.search = serializeHeatMapQuery(query).toString();
+  url.search = serializeHeatView(view).toString();
   url.searchParams.set("embed", "1");
   url.searchParams.set("theme", theme);
   url.searchParams.set("size", size);
   url.searchParams.set("mode", mode);
+  url.searchParams.set("allowLocation", capabilities.location === true ? "1" : "0");
+  url.searchParams.set("expand", capabilities.expand === false ? "0" : "1");
   return url.toString();
 }
 
@@ -153,8 +175,7 @@ export function mountHeatWidget(container: HTMLElement, baseURL: string, options
   frame.loading = "lazy";
   frame.referrerPolicy = "no-referrer";
   // This is a trusted HEAT application frame, not an untrusted HTML sandbox.
-  // Permissions are restricted; the frame cannot request device location.
-  frame.setAttribute("allow", "geolocation 'none'; camera 'none'; microphone 'none'");
+  // Permissions are restricted; location must be explicitly delegated by the host.
   frame.style.width = "100%";
   frame.style.border = "0";
   frame.style.display = "block";
@@ -166,9 +187,10 @@ export function mountHeatWidget(container: HTMLElement, baseURL: string, options
       && url.origin !== container.ownerDocument.location.origin) {
       throw new TypeError("Private live HEAT widgets require an authenticated same-origin host.");
     }
+    frame.setAttribute("allow", `geolocation ${next.capabilities?.location === true ? url.origin : "'none'"}; camera 'none'; microphone 'none'`);
     frame.style.height = next.size === "full" ? "min(80vh, 800px)" : "360px";
-    frame.style.minHeight = next.size === "full" ? "480px" : "280px";
-    frame.src = url.toString();
+    frame.style.minHeight = next.size === "full" ? "480px" : "360px";
+    if (frame.src !== url.toString()) frame.src = url.toString();
   }
   update(options);
   container.append(frame);
@@ -177,12 +199,6 @@ export function mountHeatWidget(container: HTMLElement, baseURL: string, options
     update,
     destroy() { if (!destroyed) { destroyed = true; frame.remove(); } },
   };
-}
-
-export class HeatClientError extends Error {
-  constructor(public readonly code: string, message: string, public readonly status: number) {
-    super(message); this.name = "HeatClientError";
-  }
 }
 
 export interface HeatClientOptions {
@@ -228,16 +244,20 @@ export function createHeatClient(options: HeatClientOptions = {}) {
       }
       const url = new URL(endpoint);
       url.search = params.toString();
-      const response = await fetcher(url, {
-        method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
-        headers: { Accept: "application/json" }, ...(signal ? { signal } : {}),
-      });
-      if (!response.ok) {
-        const code = response.status === 401 ? "AUTH_REQUIRED" : response.status === 403 ? "FORBIDDEN" : "UNAVAILABLE";
-        throw new HeatClientError(code, response.status === 401 || response.status === 403
-          ? "Connect a workspace with permission to view this layer." : "This HEAT layer is unavailable.", response.status);
+      let response: Response;
+      try {
+        response = await fetcher(url, {
+          method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+          headers: { Accept: "application/json" }, ...(signal ? { signal } : {}),
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        throw heatTransportError(error);
       }
-      const body: unknown = await response.json();
+      if (!response.ok) throw await readHeatError(response);
+      let body: unknown;
+      try { body = await response.json(); }
+      catch { throw new HeatClientError("INVALID_RESPONSE", "HEAT returned an unsupported response.", 502); }
       assertLiveHeatDataset(body, query);
       return body;
     },

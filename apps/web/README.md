@@ -1,78 +1,175 @@
 # HEAT web and embeddable map
 
-A responsive React/Vite client of `@heat/intelligence` and the HEAT API. The
-map is the primary surface. It offers six layers, evidence details, typed
-workspace scope, fixed intensity scales, tour shortlists, device-local saved
-views, source status, JSON export, and Flow/Tourify widget themes.
+A map-first React/Vite client of `@heat/intelligence`, the HEAT API and the
+canonical `@heat/widget` view contract. It supports three tasks over the same
+engine: **Discover**, **Audience & markets**, and **Event performance**.
+Task-specific controls keep public event discovery separate from authorized
+artist/organizer analytics. The header exposes task, mode and selected scope.
 
-## Run
+## Run and verify
 
 From the repository root:
 
 ```sh
 npm ci
 VITE_HEAT_DEMO=true npm run dev
-VITE_HEAT_DEMO=true npm run build:web
+npm run test --workspace @heat/web
+npm run build:web
 ```
 
-Demo must be explicit. Without `VITE_HEAT_DEMO=true` or `?mode=demo`, the app
-requests the live API and displays connection/permission/empty states when
-needed. Live failures never become sample data. Sample exports include mode
-and source provenance. Fixtures use a fixed reference timestamp for repeatable
-review; they are not observations of named cities, artists, or venues.
+Sample mode must be explicit (`VITE_HEAT_DEMO=true` or `?mode=demo`). Live errors
+never become fixture data. Sample event logistics, sources and exports are
+labeled illustrative. The Vite development proxy forwards `/v1` to local HEAT
+on port 8787. The production host must configure its same-origin gateway and
+identity linkage; credentials must never be placed in a `VITE_` variable, URL,
+saved view or widget message.
 
-The Vite development proxy forwards `/v1` to local HEAT on port 8787. Production
-should reverse-proxy the API or set the public map endpoint at build time.
-Copy `.env.example` for supported public settings. All `VITE_` values are
-browser-visible, so no private API key or session token belongs in them.
+## Host and source context
 
-## Host integration
+Build the host bundle with `VITE_HEAT_API_BASE=/api/heat` for the complete
+same-origin gateway described in `integrations/flow`. The gateway covers map,
+workspaces, source health/operations, geography search, public event details
+and stars. `VITE_HEAT_MAP_ENDPOINT` is a map-only compatibility override; it does
+not configure the remaining endpoints.
 
-Standalone public event maps use `/v1/intelligence/map`. Host private widgets
-inside the same application origin and build with
-`VITE_HEAT_MAP_ENDPOINT=/api/heat/map`. The host server must implement the
-verified-session/membership proxy in `integrations/flow`; browser-selected
-workspace IDs do not grant permission. Use the SDK to validate widget options.
+`VITE_HEAT_HOST_SIGN_IN_URL` points to the trusted account-connection page,
+for example `/heat/connect`. `VITE_HEAT_SOURCE_SETTINGS_URL` may point to a
+real source-settings workflow. Both accept safe HTTPS destinations or
+same-origin relative paths. Missing configuration produces explicit setup
+guidance rather than a simulated login or connection.
 
-```text
-?embed=1&theme=flow&layer=events&period=7d&mode=demo
-?embed=1&theme=tourify&layer=listeners&period=30d&mode=demo
-```
+Workspace and subject choices come from the verified directory endpoint.
+Private rendering, plans and exports require current membership and a typed
+scope. Focus revalidation hides/clears private cached evidence until the
+directory verifies access again. A changed identity, rejected request or
+missing membership clears private selection, comparisons and source state.
+Private persisted plans and views are bound to the verified user ID as well
+as workspace/subject; sample plans contain no private account references.
 
-Optional `bbox=west,south,east,north` and `zoom=0..22` control the initial map
-viewport as well as the live query. With both set, zoom centers on the bbox;
-without zoom, the camera fits the bbox even when no observations are returned.
+Source cards distinguish configured, syncing, connected, partial, expired,
+error and revoked states from selected-evidence freshness. Last attempt,
+successful sync and source watermark are separate. Owners/editors can request
+a host sync; the UI reports a queued request, not a completed job. Only owners
+can disconnect a source, through a confirmation and server-authorized delete.
+Account unlinking takes place in the real host account workflow.
 
-Private live links additionally need a verified workspace and subject type.
-Never include credentials in a URL. Share-view links remove private selection
-identifiers. The query string is display state, not an authorization mechanism.
+## User workflows
 
-## Rendering and accessibility
+- **Discover:** choose a supported city and upcoming period, inspect structured
+  local date/time precision, venue, status and current event details, save an
+  event and follow an authoritative ticket destination or directions. Pending
+  logistics review is surfaced before travel/purchase actions. Raw JSON API
+  detail endpoints are fetched internally and never presented as organizer
+  websites. A device-only save is labeled as such; account stars are synchronized
+  using the existing authenticated `PUT`/`DELETE` surface only after a verified
+  host session. Past/out-of-query saved listings remain inspectable with an
+  unavailable index and independently refreshed event detail.
+- **Audience & markets:** choose an authorized artist/market, inspect actual
+  measured intervals and complete evidence, compare up to five cities, and add
+  ordered cities to a durable plan. Incompatible definitions, intervals,
+  coverage or component sets are not silently ranked together.
+- **Event performance:** choose an event, venue, or explicit workspace-wide
+  event/venue report. Ticket units retain their source definition; an order
+  creation cohort is distinct from completed-payment velocity. Exports and
+  source health support an evidence-backed operational review.
 
-MapLibre renders vector maps and weighted heat fields when WebGL2 is available.
-A lazy-loaded Leaflet renderer preserves real geography, hotspot selection,
-pan/zoom, heat toggling, and the route sketch in browsers without WebGL2.
-Both use the same dataset. Unknown scores remain markers without a heat value.
-Every marker is also available in an accessible ranked list. The map resizes
-with its parent, and mobile uses a list overlay with a persistent return control.
+“Go to a city” searches the managed public geography registry. Sample mode,
+or a failed registry request, can expose the bundled pilot city list with an
+explicit label. It does not pretend to be a global geocoder. “Filter these
+results” only filters the loaded response. Camera bounds and last requested
+result bounds remain distinct; panning/location centering exposes **Update
+this area**. Unsupported coverage, withheld samples and missing evidence do
+not imply measured zero.
 
-The fallback uses standard OSM tiles only as the initial review configuration,
-with visible attribution, no prefetch/offline download, and bounded viewport
-loading. A managed or self-hosted tile endpoint is a release configuration
-decision. Do not assume the community endpoint is an unlimited commercial SLA.
+## Durable view, plan and export contracts
 
-The manifest supports an app-like mobile web surface. There is no offline
-cache or background location service. The native SwiftUI app lives in `apps/ios`;
-an Android application is a later rollout, not claimed by this web build.
+The SDK's `HeatViewState` v2 is the single serialized view contract. It includes
+task, section, layer, period, mode, theme, camera bounds/zoom, independent query
+bounds, result filter, confidence filter, selected record and safe subject
+references. Meaningful navigation uses browser history; camera changes replace
+the current entry. Contextual evidence opens a dialog without unmounting the map.
+Saved views restore that state; reset removes stale bounds from the URL.
 
-## Interpretation
+Public sharing removes private references. A private-layer public share becomes
+an explicitly labeled display preset requiring the recipient's own authorized
+scope. Workspace sharing preserves identifiers but never grants access. Both
+carry settings rather than analytics or credentials. Embedded capability flags
+are projected separately from the canonical view and preserve an explicitly
+granted host location capability.
 
-- Events look forward over the selected period; private analytics use compatible
-  completed source windows looking backward. The evidence panel shows actual
-  measured dates; an opportunity index shows outer contributing evidence bounds.
-- Listener and presence cohorts are not summed into a purported unique total.
-- Tour opportunity is an explainable planning index, not a calibrated sales forecast.
-- The tour line connects chosen markets in order using geographic distance;
-  it is not a road route, routing optimizer, or travel-time estimate.
-- Saved views contain display settings only and are local to the device.
-- "Near me" centers the local map; it does not enroll someone in presence sharing.
+Plans persist up to eight city records independently of the current query.
+They retain order, notes, desired dates and optional user-supplied venue/budget/
+distance constraints. Missing current evidence remains an explicit unresolved
+stop. Plans are reopenable from Saved. Stored city stops do not persist private
+metric values; exports may include the current authorized evidence. A ninth
+stop gives limit feedback. The route is a straight-line sketch, not a road route,
+travel-time calculation or cost estimate. Direct Tourify plan creation remains
+unavailable until a real downstream write contract is configured; JSON/CSV
+are the functioning handoff.
+
+Observation export recomputes summary for the exact filtered points, removes
+dangling comparison/source references, preserves complete measurement and
+provenance, and labels full-query coverage separately. Listener/presence cohorts
+and unlike ticket definitions are never added into a fabricated combined total.
+CSV includes scope, filter basis, intervals and sources, with spreadsheet formula
+injection neutralized. Comparison CSV declares explicit selected-market scope.
+Plan export is separate and always contains every stop in order, including
+unavailable evidence and unverified logistics.
+
+## Rendering, layout and accessibility
+
+HEAT uses obsidian surfaces with restrained ember accents; Flow uses complete
+light sky-blue surfaces; Tourify uses complete purple surfaces. Layer names and
+colors remain the shared registry semantics in every theme. Regular controls
+and decision text are readable at 14 px or greater, explanatory prose at 16 px,
+and compact secondary information at 12 px. Primary mobile actions target 44 px.
+
+MapLibre renders a zoom-dependent **relative event activity density** field;
+individual fixed scores are separate evidence. Private city/metro reports use
+fixed index rings that do not claim neighborhood coverage. Zero and missing
+scores remain neutral, selectable markers without active heat. Low-confidence
+and stale evidence have additional non-color text/marker cues.
+
+The lazy compatible Leaflet renderer uses approximate overlapping event halos
+and the same fixed city rings. Its legend states those different semantics.
+The renderer uses spatial clustering, selected-point isolation, bounded
+single-line labels and collision suppression. Map layers have their own
+stacking context so their panes cannot cover UI controls. All records remain
+reachable through a 50-row paged accessible list, including clustered records.
+
+Mobile map and results are explicit alternate views. Hidden map controls are
+hidden and inert; opening results focuses its heading, selecting a row focuses
+detail, and closing detail restores the same row. Active/expanded navigation,
+live result counts, native dialog focus and reduced-motion behavior are present.
+Mobile has the same Save current view workflow as desktop.
+
+`embed=1&size=compact` is a real 360 px height budget, with an internally scrolling
+evidence panel and an **Expand** action. At narrow widths it switches between
+map and results. The height includes header, selected layer/period, scope,
+legend and critical-evidence status. Unsupported geolocation is hidden by
+default. Explicitly granted `allowLocation=1` survives view round-trips but
+still depends on host permissions and browser consent. Centering never enrolls
+someone in presence collection. `size=full` retains the broader interface.
+
+## Behavioral and performance checks
+
+The web suite covers view/capability round-trips, resetting bounds, verified
+identity/membership isolation, independent plan persistence and limits,
+incompatible comparisons, consistent filtered exports, event date precision,
+complete caveats, safe destinations, and zero/missing rendering semantics.
+
+Deterministic 100/500/2,000-event fixtures verify every ID survives clustering,
+selected records remain individually selectable, regional clusters stay
+bounded, and label candidates are capped at 60 for WebGL and 12 for the
+compatible renderer before collision suppression. The CPU-only preparation
+probe uses 30 warmed iterations and a 75 ms p 95 budget. One isolated worker run
+measured 0.256 ms /0.510 ms /2.220 ms for 100/500/2,000 points; concurrent build loads
+can vary. These measurements cover clustering, label selection and weights,
+not browser paint, GPU frame time, memory or real mobile-device performance.
+Those remain separate measured release checks.
+
+The default review basemaps require network access and visible attribution.
+The fallback does not prefetch or cache OSM tiles for offline use. Production
+must configure a suitable managed/self-hosted tile service and its terms.
+The web manifest supports an app-like surface; this client is not an offline
+data cache or background location collector. Native iOS remains in `apps/ios`.

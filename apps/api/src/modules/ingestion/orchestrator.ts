@@ -30,6 +30,7 @@ export interface IngestOutcome {
   created: number;
   attached: number;
   updated: number;
+  reviewPending: number;
   failed: number;
 }
 
@@ -73,33 +74,73 @@ async function findCandidates(
  * every possible match below the auto-attach threshold (raw max was 0.85).
  */
 export function scoreMatch(
-  candidate: { normalized_title: string; starts_at: Date; venue_name: string | null; category: string; distance_meters: number | null },
+  candidate: {
+    normalized_title: string;
+    starts_at: Date;
+    venue_name: string | null;
+    category: string;
+    distance_meters: number | null;
+  },
   n: NormalizedExternalEvent,
-): { total: number; title: number; venue: number; time: number; category: number } {
+): {
+  total: number;
+  title: number;
+  venue: number;
+  time: number;
+  category: number;
+} {
   const title = titleSimilarity(n.title, candidate.normalized_title);
-  const deltaH = Math.abs(candidate.starts_at.getTime() - new Date(n.startsAtUtc ?? 0).getTime()) / 3_600_000;
+  const deltaH =
+    Math.abs(
+      candidate.starts_at.getTime() - new Date(n.startsAtUtc ?? 0).getTime(),
+    ) / 3_600_000;
   const time = Math.max(0, 1 - deltaH / 6);
-  const proximity = candidate.distance_meters == null ? 0 : Math.max(0, 1 - candidate.distance_meters / 500);
+  const proximity =
+    candidate.distance_meters == null
+      ? 0
+      : Math.max(0, 1 - candidate.distance_meters / 500);
   // Same named venue is decisive; conflicting names are weak-positive evidence
   // (shared complexes exist); when a name is unavailable on either side,
   // physical proximity carries the venue signal.
-  const nameSim = n.venueName != null && candidate.venue_name != null
-    ? titleSimilarity(n.venueName, candidate.venue_name)
-    : null;
-  const venue = nameSim != null ? (nameSim > 0.85 ? 1 : 0.3 * nameSim) : proximity;
+  const nameSim =
+    n.venueName != null && candidate.venue_name != null
+      ? titleSimilarity(n.venueName, candidate.venue_name)
+      : null;
+  const venue =
+    nameSim != null ? (nameSim > 0.85 ? 1 : 0.3 * nameSim) : proximity;
   const category = n.category === candidate.category ? 1 : 0;
   const W = { venue: 0.3, time: 0.3, title: 0.2, category: 0.05 } as const;
   const total =
-    (W.venue * venue + W.time * time + W.title * title + W.category * category) /
+    (W.venue * venue +
+      W.time * time +
+      W.title * title +
+      W.category * category) /
     (W.venue + W.time + W.title + W.category);
   return { title, venue, time, category, total };
 }
 
-async function resolveVenue(
+export async function resolveVenue(
   db: Queryable,
-  n: NormalizedExternalEvent,
+  n: Pick<
+    NormalizedExternalEvent,
+    | "externalId"
+    | "lat"
+    | "lng"
+    | "venueTmId"
+    | "venueName"
+    | "timezone"
+    | "locality"
+    | "region"
+  >,
 ): Promise<string | null> {
   if (n.lat == null || n.lng == null) return null;
+  if (n.venueTmId) {
+    const linked = await db.query<{ id: string }>(
+      "SELECT venue_id AS id FROM venue_sources WHERE provider='ticketmaster' AND external_venue_id=$1 AND active",
+      [`tm:${n.venueTmId}`],
+    );
+    if (linked.rows[0]) return linked.rows[0].id;
+  }
   const existing = await db.query<{ id: string }>(
     `SELECT id FROM venues WHERE ST_DWithin(location, ST_SetSRID(ST_MakePoint($2::float8,$1::float8),4326)::geography, 60)
      ORDER BY ST_Distance(location, ST_SetSRID(ST_MakePoint($2::float8,$1::float8),4326)::geography) LIMIT 1`,
@@ -111,9 +152,18 @@ async function resolveVenue(
   await db.query(
     `INSERT INTO venues (id, name, normalized_name, location, locality, region, country_code, timezone, verification_level)
      VALUES ($1,$2,$3, ST_SetSRID(ST_MakePoint($5::float8,$4::float8),4326)::geography,
-             $6,'NV','US','America/Los_Angeles','source_verified')
+             $6,$7,'US',$8,'source_verified')
      ON CONFLICT (id) DO NOTHING`,
-    [id, n.venueName ?? "Ticketmaster Venue", (n.venueName ?? "ticketmaster venue").toLowerCase(), n.lat, n.lng, "Las Vegas"],
+    [
+      id,
+      n.venueName ?? "Ticketmaster Venue",
+      (n.venueName ?? "ticketmaster venue").toLowerCase(),
+      n.lat,
+      n.lng,
+      n.locality ?? "Las Vegas",
+      n.region ?? "NV",
+      n.timezone ?? "America/Los_Angeles",
+    ],
   );
   await db.query(
     `INSERT INTO venue_sources (id, venue_id, provider, external_venue_id, confidence, active)
@@ -133,7 +183,7 @@ async function createCanonicalFromNormalized(
   await db.query(
     `INSERT INTO events (
        id, title, normalized_title, description, category_id, venue_id, location,
-       locality, region, country_code, timezone, starts_at, ends_at, starts_at_precision,
+       locality, region, country_code, timezone, starts_at, ends_at, starts_at_precision, starts_local_date, source_observed_at,
        price_min, price_max, currency, canonical_ticket_url, cover_image_url,
        status, verification_level, visibility_status, source_count
      ) VALUES (
@@ -141,8 +191,8 @@ async function createCanonicalFromNormalized(
        (SELECT id FROM event_categories WHERE key = $4),
        $5::uuid,
        ST_SetSRID(ST_MakePoint($7::float8, $6::float8), 4326)::geography,
-       'Las Vegas', 'NV', 'US', 'America/Los_Angeles',
-       $8, $9, $10,
+       $19, $20, 'US', $18,
+       $8, $9, $10, COALESCE($17::date,($8::timestamptz AT TIME ZONE $18)::date), now(),
        $11, $12, $13, $14, $15,
        $16, 'source_verified', 'published', 1
      )
@@ -163,7 +213,13 @@ async function createCanonicalFromNormalized(
       n.currency ?? "USD",
       n.ticketUrl,
       n.imageUrl,
-      n.status === "canceled" ? "canceled" : "scheduled",
+      n.status === "canceled" || n.status === "postponed"
+        ? n.status
+        : "scheduled",
+      n.localDate ?? null,
+      n.timezone ?? "America/Los_Angeles",
+      n.locality ?? "Las Vegas",
+      n.region ?? "NV",
     ],
   );
   return eventId;
@@ -180,13 +236,94 @@ async function refreshAttachedSource(
   canonicalId: string,
   n: NormalizedExternalEvent,
   rawPayload: unknown,
-): Promise<void> {
+): Promise<boolean> {
   await client.query(
     `UPDATE event_sources SET
        raw_payload = $2, last_synced_at = now(), active = TRUE
      WHERE provider='ticketmaster' AND external_event_id=$1`,
     [`tm:${n.externalId}`, JSON.stringify(rawPayload)],
   );
+  const db = client as unknown as Queryable;
+  const current = await db.query<{
+    created_by: string | null;
+    verification_level: string;
+    logistics_override: boolean;
+    starts_at: Date | null;
+    ends_at: Date | null;
+    local_date: string | null;
+    lat: number;
+    lng: number;
+    venue_name: string | null;
+  }>(
+    `SELECT e.created_by,e.verification_level,e.logistics_override,e.starts_at,e.ends_at,e.starts_local_date::text AS local_date,
+      ST_Y(e.location::geometry) AS lat,ST_X(e.location::geometry) AS lng,v.name AS venue_name
+      FROM events e LEFT JOIN venues v ON v.id=e.venue_id WHERE e.id=$1 FOR UPDATE OF e`,
+    [canonicalId],
+  );
+  const row = current.rows[0];
+  const stamp = (value: Date | string | null | undefined) =>
+    value == null ? null : new Date(value).toISOString();
+  const changed =
+    row != null &&
+    (stamp(row.starts_at) !== n.startsAtUtc ||
+      stamp(row.ends_at) !== n.endsAtUtc ||
+      (n.localDate != null && row.local_date !== n.localDate) ||
+      (n.lat != null && Math.abs(Number(row.lat) - n.lat) > 0.000001) ||
+      (n.lng != null && Math.abs(Number(row.lng) - n.lng) > 0.000001) ||
+      (n.venueName != null && row.venue_name !== n.venueName));
+  const protectedLogistics =
+    row == null ||
+    row.created_by != null ||
+    row.logistics_override ||
+    row.verification_level !== "source_verified";
+  if (changed && protectedLogistics) {
+    await db.query(
+      `INSERT INTO event_logistics_reviews(id,event_id,provider,external_event_id,proposed,reason)
+      VALUES($1,$2,'ticketmaster',$3,$4,'Canonical logistics have an organizer/community override')
+      ON CONFLICT(event_id,provider,external_event_id) WHERE status='pending' DO UPDATE SET proposed=EXCLUDED.proposed,created_at=now()`,
+      [
+        crypto.randomUUID(),
+        canonicalId,
+        `tm:${n.externalId}`,
+        JSON.stringify({
+          startsAt: n.startsAtUtc,
+          endsAt: n.endsAtUtc,
+          localDate: n.localDate ?? null,
+          timePrecision: n.startsAtPrecision,
+          timezone: n.timezone ?? "America/Los_Angeles",
+          lat: n.lat,
+          lng: n.lng,
+          venueName: n.venueName,
+          venueExternalId: n.venueTmId,
+          locality: n.locality ?? null,
+          region: n.region ?? null,
+          status: n.status,
+        }),
+      ],
+    );
+  } else if (!protectedLogistics) {
+    const venueId = await resolveVenue(db, n);
+    await db.query(
+      `UPDATE events SET starts_at=$2,ends_at=$3,starts_at_precision=$4,
+      starts_local_date=COALESCE($5::date,($2::timestamptz AT TIME ZONE $6)::date),timezone=$6,
+      venue_id=COALESCE($7::uuid,venue_id),
+      location=CASE WHEN $8::float8 IS NOT NULL AND $9::float8 IS NOT NULL THEN ST_SetSRID(ST_MakePoint($9,$8),4326)::geography ELSE location END,
+      status=CASE WHEN status='canceled' THEN status WHEN $10='canceled' THEN 'canceled' WHEN $10='postponed' THEN 'postponed' ELSE 'scheduled' END,
+      source_observed_at=now(),updated_at=now() WHERE id=$1`,
+      [
+        canonicalId,
+        n.startsAtUtc,
+        n.endsAtUtc,
+        n.startsAtPrecision,
+        n.localDate ?? null,
+        n.timezone ?? "America/Los_Angeles",
+        venueId,
+        n.lat,
+        n.lng,
+        n.status,
+      ],
+    );
+  }
   await client.query(
     `UPDATE events SET
         status = CASE
@@ -197,14 +334,19 @@ async function refreshAttachedSource(
         price_min  = COALESCE(price_min,  $3),
         price_max  = COALESCE(price_max,  $4),
         cover_image_url = COALESCE(cover_image_url, $5),
-        updated_at = now()
+        updated_at = now(), source_observed_at=now()
       WHERE id = $1`,
     [
       canonicalId,
-      n.status === "canceled" || n.status === "postponed" ? n.status : "scheduled",
-      n.priceMin, n.priceMax, n.imageUrl,
+      n.status === "canceled" || n.status === "postponed"
+        ? n.status
+        : "scheduled",
+      n.priceMin,
+      n.priceMax,
+      n.imageUrl,
     ],
   );
+  return Boolean(changed && protectedLogistics);
 }
 
 async function attachSource(
@@ -224,8 +366,15 @@ async function attachSource(
        status = CASE WHEN $7::text = 'canceled' THEN 'canceled' ELSE status END,
        updated_at = now()
      WHERE id = $1`,
-    [canonicalId, n.ticketUrl, n.imageUrl,
-     n.priceMin, n.priceMax, n.currency ?? "USD", n.status],
+    [
+      canonicalId,
+      n.ticketUrl,
+      n.imageUrl,
+      n.priceMin,
+      n.priceMax,
+      n.currency ?? "USD",
+      n.status,
+    ],
   );
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO event_sources (id, event_id, provider, external_event_id, raw_payload, source_priority, source_confidence, active, last_synced_at)
@@ -233,7 +382,13 @@ async function attachSource(
      ON CONFLICT (provider, external_event_id) DO UPDATE SET
        raw_payload = EXCLUDED.raw_payload, last_synced_at = now(), active = TRUE
      RETURNING id`,
-    [crypto.randomUUID(), canonicalId, `tm:${n.externalId}`, JSON.stringify(rawPayload), n.sourceConfidence],
+    [
+      crypto.randomUUID(),
+      canonicalId,
+      `tm:${n.externalId}`,
+      JSON.stringify(rawPayload),
+      n.sourceConfidence,
+    ],
   );
   return rows[0]!.id;
 }
@@ -243,7 +398,13 @@ async function recordDecision(
   sourceRowId: string,
   candidateEventId: string | null,
   decision: "auto_match" | "new_event",
-  scores: { total: number; title: number; venue: number; time: number; category: number } | null,
+  scores: {
+    total: number;
+    title: number;
+    venue: number;
+    time: number;
+    category: number;
+  } | null,
 ): Promise<void> {
   await db.query(
     `INSERT INTO event_resolution_decisions (
@@ -251,9 +412,15 @@ async function recordDecision(
        title_score, venue_score, time_score, category_score, rule_version
      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [
-      crypto.randomUUID(), sourceRowId, candidateEventId, decision,
-      scores?.total ?? null, scores?.title ?? null, scores?.venue ?? null,
-      scores?.time ?? null, scores?.category ?? null,
+      crypto.randomUUID(),
+      sourceRowId,
+      candidateEventId,
+      decision,
+      scores?.total ?? null,
+      scores?.title ?? null,
+      scores?.venue ?? null,
+      scores?.time ?? null,
+      scores?.category ?? null,
       RESOLUTION_RULE_VERSION,
     ],
   );
@@ -276,6 +443,7 @@ export interface OrchestrateOptions {
   fixtures?: FixtureCandidate[];
   /** HEAT-D007 — tiered schedule window passed through to the provider. */
   timeWindow?: { start: Date; end: Date };
+  onCanonicalChange?: () => Promise<void>;
 }
 
 export async function orchestrateTicketmasterIngestion(
@@ -293,7 +461,8 @@ export async function orchestrateTicketmasterIngestion(
     [runId],
   );
 
-  let candidates: Array<{ raw: unknown; normalized: NormalizedExternalEvent }> = opts.fixtures ?? [];
+  let candidates: Array<{ raw: unknown; normalized: NormalizedExternalEvent }> =
+    opts.fixtures ?? [];
   let requestCount = 0;
 
   if (opts.fixtures == null) {
@@ -311,13 +480,19 @@ export async function orchestrateTicketmasterIngestion(
       opts.transport,
     );
     requestCount = fetched.requestCount;
-    candidates = fetched.events.filter((e) => e.normalized != null)
+    candidates = fetched.events
+      .filter((e) => e.normalized != null)
       .map((e) => ({ raw: e.raw, normalized: e.normalized! }));
   }
 
   const outcome: IngestOutcome = {
-    runId, received: candidates.length,
-    created: 0, attached: 0, updated: 0, failed: 0,
+    runId,
+    received: candidates.length,
+    created: 0,
+    attached: 0,
+    updated: 0,
+    reviewPending: 0,
+    failed: 0,
   };
 
   for (const { raw, normalized: n } of candidates) {
@@ -336,12 +511,20 @@ export async function orchestrateTicketmasterIngestion(
           continue;
         }
         const canonicalId = existingSource.rows[0].event_id;
-        const client = await (db as unknown as { connect: () => Promise<import("pg").PoolClient> }).connect();
+        const client = await (
+          db as unknown as { connect: () => Promise<import("pg").PoolClient> }
+        ).connect();
         try {
           await client.query("BEGIN");
-          await refreshAttachedSource(client, canonicalId, n, raw);
+          const reviewPending = await refreshAttachedSource(
+            client,
+            canonicalId,
+            n,
+            raw,
+          );
           await client.query("COMMIT");
-          outcome.updated += 1;
+          if (reviewPending) outcome.reviewPending += 1;
+          else outcome.updated += 1;
         } catch (e) {
           await client.query("ROLLBACK").catch(() => undefined);
           throw e;
@@ -353,19 +536,27 @@ export async function orchestrateTicketmasterIngestion(
 
       if (opts.dryRun) continue;
 
-      const cands = n.startsAtPrecision === "exact" ? await findCandidates(db, n) : [];
+      const cands =
+        n.startsAtPrecision === "exact" ? await findCandidates(db, n) : [];
 
-      let best: { cand: CanonicalCandidate; score: ReturnType<typeof scoreMatch> } | null = null;
+      let best: {
+        cand: CanonicalCandidate;
+        score: ReturnType<typeof scoreMatch>;
+      } | null = null;
       for (const cand of cands) {
         const score = scoreMatch(cand, n);
         if (!best || score.total > best.score.total) best = { cand, score };
       }
 
-      const client = await (db as unknown as { connect: () => Promise<import("pg").PoolClient> }).connect();
+      const client = await (
+        db as unknown as { connect: () => Promise<import("pg").PoolClient> }
+      ).connect();
       // Ops tracer: tag failures with the last statement so per-candidate
       // errors can be surfaced in run telemetry (pg errors lose position info).
       const rawQuery = client.query.bind(client);
-      (client as unknown as { query: unknown }).query = (...args: unknown[]) => {
+      (client as unknown as { query: unknown }).query = (
+        ...args: unknown[]
+      ) => {
         return Promise.resolve(
           (rawQuery as (...x: unknown[]) => Promise<unknown>)(...(args as [])),
         ).catch((e: Error & { lastSql?: string }) => {
@@ -377,19 +568,42 @@ export async function orchestrateTicketmasterIngestion(
         await client.query("BEGIN");
         if (best && best.score.total >= AUTO_ATTACH_THRESHOLD) {
           const srcId = await attachSource(client, n, best.cand.id, raw);
-          await recordDecision(client as unknown as Queryable, srcId, best.cand.id, "auto_match", best.score);
+          await recordDecision(
+            client as unknown as Queryable,
+            srcId,
+            best.cand.id,
+            "auto_match",
+            best.score,
+          );
           outcome.attached += 1;
         } else if (best && best.score.total >= AMBIGUOUS_THRESHOLD) {
           // Ambiguous band: create separately but leave an audit trail.
           const newId = await createCanonicalFromNormalized(client, n);
           const srcId = await attachSource(client, n, newId, raw);
-          await recordDecision(client as unknown as Queryable, srcId, best.cand.id, "new_event", best.score);
+          await recordDecision(
+            client as unknown as Queryable,
+            srcId,
+            best.cand.id,
+            "new_event",
+            best.score,
+          );
           outcome.created += 1;
         } else {
           const newId = await createCanonicalFromNormalized(client, n);
           const srcId = await attachSource(client, n, newId, raw);
-          await recordDecision(client as unknown as Queryable, srcId, newId, "new_event",
-            best?.score ?? { total: 0, title: 0, venue: 0, time: 0, category: 0 });
+          await recordDecision(
+            client as unknown as Queryable,
+            srcId,
+            newId,
+            "new_event",
+            best?.score ?? {
+              total: 0,
+              title: 0,
+              venue: 0,
+              time: 0,
+              category: 0,
+            },
+          );
           outcome.created += 1;
         }
         await client.query("COMMIT");
@@ -402,10 +616,12 @@ export async function orchestrateTicketmasterIngestion(
     } catch (err) {
       outcome.failed += 1;
       const detail = `${(err as Error).message.slice(0, 160)} :: ${(err as Error & { lastSql?: string }).lastSql?.slice(0, 140) ?? ""}`;
-      await db.query(
-        `UPDATE ingestion_runs SET error_summary = COALESCE(error_summary || ' | ', '') || $2 WHERE id=$1`,
-        [runId, detail],
-      ).catch(() => undefined);
+      await db
+        .query(
+          `UPDATE ingestion_runs SET error_summary = COALESCE(error_summary || ' | ', '') || $2 WHERE id=$1`,
+          [runId, detail],
+        )
+        .catch(() => undefined);
     }
   }
 
@@ -414,17 +630,60 @@ export async function orchestrateTicketmasterIngestion(
        records_received=$3, records_created=$4, records_attached=$5,
        records_updated=$6, records_failed=$7, request_count=$8
      WHERE id=$1`,
-    [runId,
-     outcome.failed === 0 ? "success" : (outcome.created + outcome.attached + outcome.updated > 0 ? "partial" : "failed"),
-     outcome.received, outcome.created, outcome.attached, outcome.updated, outcome.failed, requestCount],
+    [
+      runId,
+      outcome.failed === 0 && outcome.reviewPending === 0
+        ? "success"
+        : outcome.created +
+              outcome.attached +
+              outcome.updated +
+              outcome.reviewPending >
+            0
+          ? "partial"
+          : "failed",
+      outcome.received,
+      outcome.created,
+      outcome.attached,
+      outcome.updated,
+      outcome.failed,
+      requestCount,
+    ],
   );
 
   // HEAT-D011 — provider health surfaces in /v1/metrics for dashboards.
   metrics.inc("provider_runs_total", { provider: "ticketmaster" });
-  if (outcome.created > 0) metrics.inc("provider_records_total", { provider: "ticketmaster", outcome: "created" }, outcome.created);
-  if (outcome.attached > 0) metrics.inc("provider_records_total", { provider: "ticketmaster", outcome: "attached" }, outcome.attached);
-  if (outcome.updated > 0) metrics.inc("provider_records_total", { provider: "ticketmaster", outcome: "updated" }, outcome.updated);
-  if (outcome.failed > 0) metrics.inc("provider_records_total", { provider: "ticketmaster", outcome: "failed" }, outcome.failed);
+  if (outcome.created > 0)
+    metrics.inc(
+      "provider_records_total",
+      { provider: "ticketmaster", outcome: "created" },
+      outcome.created,
+    );
+  if (outcome.attached > 0)
+    metrics.inc(
+      "provider_records_total",
+      { provider: "ticketmaster", outcome: "attached" },
+      outcome.attached,
+    );
+  if (outcome.updated > 0)
+    metrics.inc(
+      "provider_records_total",
+      { provider: "ticketmaster", outcome: "updated" },
+      outcome.updated,
+    );
+  if (outcome.failed > 0)
+    metrics.inc(
+      "provider_records_total",
+      { provider: "ticketmaster", outcome: "failed" },
+      outcome.failed,
+    );
+  if (
+    outcome.created +
+      outcome.attached +
+      outcome.updated +
+      outcome.reviewPending >
+    0
+  )
+    await opts.onCanonicalChange?.();
 
   return outcome;
 }

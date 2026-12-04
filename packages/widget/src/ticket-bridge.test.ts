@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildTicketAggregatePlan, createNativeAggregateSender, eventKey, validateNativeAggregateBatch,
+import { buildTicketAggregatePlan, buildAggregateRemap, createNativeAggregateSender, eventKey, validateNativeAggregateBatch,
   type AuthorizedTicketEvent, type CompleteTicketSnapshot, type NativeAggregateBatch, type NativeIngestCredential,
   type TicketBridgeAuthority, type TicketSaleRow } from "../../../integrations/flow/ticket-bridge.server.js";
 import { ingestSchema, validateObservationTimes } from "../../../apps/api/src/modules/intelligence/validation.js";
@@ -105,6 +105,7 @@ describe("authorized native ticket aggregation", () => {
   });
   it("requires a complete closed UTC snapshot", () => {
     expect(() => plan([], { snapshot: { ...snapshot, complete: false } as unknown as CompleteTicketSnapshot })).toThrow("partial pages");
+    expect(() => plan([], { snapshot: { ...snapshot, complete: "partial" } as unknown as CompleteTicketSnapshot })).toThrow("partial pages");
     expect(() => plan([], { snapshot: { ...snapshot, windowStart: "2026-12-01T01:00:00Z" } })).toThrow("UTC day");
     expect(() => plan([], { snapshot: { ...snapshot, windowEnd: "2026-12-05T00:00:00Z" } })).toThrow();
     expect(() => plan([sale("outside", 3, { created_at: "2026-11-30T23:59:59Z" })])).toThrow("snapshot window");
@@ -147,7 +148,7 @@ describe("server-only native ingestion sender", () => {
   it("sends only approved aggregates to a fixed HTTPS endpoint with header-only auth", async () => {
     const batch = prepared();
     const fetcher = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
-      accepted: batch.observations.length, duplicates: 0, corrected: 0, receivedAt: now, sourceId: "tourify", workspaceId,
+      accepted: batch.observations.length, duplicates: 0, corrected: 0, withdrawn: 0, receivedAt: now, sourceId: "tourify", workspaceId,
     }), { status: 202 }));
     const send = createNativeAggregateSender({ apiOrigin: "https://api.heat.test", credential, fetch: fetcher, now: () => now });
     expect((await send(batch)).accepted).toBe(batch.observations.length);
@@ -209,5 +210,80 @@ describe("server-only native ingestion sender", () => {
   });
   it.each(["http://api.heat.test", "https://secret@api.heat.test", "https://api.heat.test/?token=secret", "https://api.heat.test/somewhere"])("rejects unfixed or insecure origin %s", apiOrigin => {
     expect(() => createNativeAggregateSender({ apiOrigin, credential })).toThrow();
+  });
+});
+
+describe("definitions, coverage and atomic remapping", () => {
+  const revisionAt = "2026-12-03T02:00:00Z";
+  const previous = () => plan([sale("a", 3)]).batches;
+  const replacement = (geographyId = "us-ca-los-angeles") => plan([], {
+    events: [{ ...event, geographyId }], snapshot: { ...snapshot, observedAt: revisionAt, rows: [sale("a", 3)] },
+  }).batches;
+  const remap = () => buildAggregateRemap({ previous: previous(), replacement: replacement(), authority: credential,
+    observedAt: revisionAt, reason: "Canonical event geography corrected", now });
+
+  it("labels order-created net sales and capacity with distinct registered definitions", () => {
+    const rows = previous()[0]!.observations;
+    expect(rows.filter(row => row.metric === "tickets_sold").every(row => row.metricDefinition === "net-paid-orders-created-v1")).toBe(true);
+    expect(rows.find(row => row.metric === "ticket_capacity")?.metricDefinition).toBe("ticket-capacity-snapshot-v1");
+    expect(rows.every(row => row.coverage?.kind === "total" && row.coverage.id === "canonical")).toBe(true);
+  });
+  it("retires the old city and replaces all evidence in one schema-valid transaction", () => {
+    const batch = remap();
+    expect(batch.withdrawals).toHaveLength(3); expect(batch.observations).toHaveLength(3);
+    expect(batch.withdrawals?.every(row => row.geographyId === "us-nv-las-vegas")).toBe(true);
+    expect(batch.observations.every(row => row.geographyId === "us-ca-los-angeles")).toBe(true);
+    expect(() => validateObservationTimes(ingestSchema.parse(batch), new Date(now))).not.toThrow();
+    expect(() => validateNativeAggregateBatch(batch, credential, now)).not.toThrow();
+    expect(batch.withdrawals?.some(row => "value" in row)).toBe(false);
+  });
+  it("keeps retries immutable and independent of ledger ordering", () => {
+    const normal = remap();
+    const reversed = buildAggregateRemap({ previous: previous().map(b => ({ ...b, observations: [...b.observations].reverse() })), replacement: replacement().map(b => ({ ...b, observations: [...b.observations].reverse() })),
+      authority: credential, observedAt: revisionAt, reason: "Canonical event geography corrected", now });
+    expect(reversed).toEqual(normal); expect(remap()).toEqual(normal);
+  });
+  it("uses ordinary corrections for unchanged natural keys, without tombstoning them", () => {
+    const batch = buildAggregateRemap({ previous: previous(), replacement: replacement("us-nv-las-vegas"), authority: credential, observedAt: revisionAt, reason: "Refund correction", now });
+    expect(batch.withdrawals).toEqual([]); expect(batch.observations).toHaveLength(3);
+  });
+  it("supports explicit complete withdrawal without inventing measured zeroes", () => {
+    const batch = buildAggregateRemap({ previous: previous(), replacement: [], authority: credential, observedAt: revisionAt, reason: "Source permission withdrawn", now });
+    expect(batch.observations).toEqual([]); expect(batch.withdrawals).toHaveLength(3);
+  });
+  it("rejects omitted ledgers, stale revisions and scopes which no longer authorize the old rows", () => {
+    expect(() => buildAggregateRemap({ previous: [], replacement: replacement(), authority: credential, observedAt: revisionAt, reason: "Remap", now })).toThrow("previously acknowledged");
+    expect(() => buildAggregateRemap({ previous: previous(), replacement: [], authority: credential, observedAt: snapshot.observedAt, reason: "Withdraw", now })).toThrow("strictly later");
+    expect(() => validateNativeAggregateBatch(remap(), { ...credential, subjectIds: ["other-event"] }, now)).toThrow("subject or metric scope");
+  });
+  it("rejects a remap larger than one atomic batch rather than silently splitting it", () => {
+    const old = previous()[0]!;
+    const oldRows = Array.from({ length: 251 }, (_, i) => ({ ...old.observations[0]!, sourceRecordId: `old-${i}`, subjectId: `event-${i}` }));
+    const newRows = oldRows.map((row, i) => ({ ...row, sourceRecordId: `new-${i}`, geographyId: "us-ca-los-angeles", observedAt: revisionAt }));
+    expect(() => buildAggregateRemap({ previous: [{ ...old, observations: oldRows }], replacement: [{ ...old, observations: newRows }], authority: { ...credential, subjectIds: oldRows.map(row => row.subjectId) }, observedAt: revisionAt, reason: "Remap", now })).toThrow("500 total");
+  });
+  it("allows only explicitly provisioned allocations and rejects body-supplied authority", () => {
+    const batch = previous()[0]!;
+    batch.observations[0]!.coverage = { kind: "allocation", id: "box-office" };
+    expect(() => validateNativeAggregateBatch(batch, credential, now)).toThrow("provisioned");
+    expect(() => validateNativeAggregateBatch(batch, { ...credential, allocationIds: ["box-office"] }, now)).not.toThrow();
+    batch.observations[0]!.coverage = { kind: "total", id: "not-canonical" };
+    expect(() => validateNativeAggregateBatch(batch, credential, now)).toThrow("canonical");
+    (batch.observations[0] as unknown as Record<string, unknown>).authorityPriority = 99;
+    expect(() => validateNativeAggregateBatch(batch, credential, now)).toThrow("approved aggregate");
+  });
+  it("rejects definitions from another metric and invalid calendar dates", () => {
+    const batch = previous()[0]!;
+    batch.observations[0]!.metricDefinition = "stream-count-v1";
+    expect(() => validateNativeAggregateBatch(batch, credential, now)).toThrow("definition must match");
+    expect(() => plan([sale("a", 3, { created_at: "2026-02-30T12:00:00Z" })])).toThrow("valid calendar date");
+  });
+  it("verifies withdrawal receipts against the combined operation count", async () => {
+    const batch = remap();
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ accepted: 3, withdrawn: 3, duplicates: 0, corrected: 0, receivedAt: now, sourceId: "tourify", workspaceId }), { status: 202 }));
+    const send = createNativeAggregateSender({ apiOrigin: "https://api.heat.test", credential, fetch: fetcher, now: () => now });
+    expect(await send(batch)).toMatchObject({ accepted: 3, withdrawn: 3 });
+    fetcher.mockImplementationOnce(async () => new Response(JSON.stringify({ accepted: 0, withdrawn: 0, duplicates: 6, corrected: 0, receivedAt: now, sourceId: "tourify", workspaceId }), { status: 202 }));
+    expect((await send(batch)).duplicates).toBe(6);
   });
 });

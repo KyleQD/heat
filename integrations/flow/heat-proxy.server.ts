@@ -3,7 +3,7 @@
  * Host callbacks deliberately require real auth and membership implementations;
  * there is no guessed Flow schema, shared service-token fallback, or default allow.
  */
-import { assertLiveHeatDataset, parseHeatMapQuery, serializeHeatMapQuery } from "@heat/widget";
+import { assertLiveHeatDataset, parseHeatMapQuery, serializeHeatMapQuery, readHeatError } from "@heat/widget";
 
 export interface FlowHeatProxyDependencies {
   heatAPIOrigin: string;
@@ -74,22 +74,26 @@ export function createFlowHeatProxy(deps: FlowHeatProxyDependencies) {
       const abort = () => controller.abort();
       if (request.signal.aborted) controller.abort();
       request.signal.addEventListener("abort", abort, { once: true });
-      const timeout = setTimeout(abort, 12_000);
+      let timedOut = false;
+      const timeout = setTimeout(() => { timedOut = true; abort(); }, 12_000);
       try {
         const response = await fetcher(upstream, {
           method: "GET", headers, signal: controller.signal, redirect: "error", cache: "no-store",
         });
         if (!response.ok) {
-          if (response.status === 401 || response.status === 403) {
-            return problem(403, "FORBIDDEN", "Reconnect a workspace with permission to view this layer.");
-          }
-          if (response.status === 503) return problem(503, "UNAVAILABLE", "This HEAT data source is not connected yet.");
-          return problem(502, "UPSTREAM_UNAVAILABLE", "HEAT could not load this map.");
+          const error = await readHeatError(response);
+          const status = [400, 401, 403, 409, 422, 429, 503, 504].includes(response.status) ? response.status : 502;
+          const reply = problem(status, error.code, error.message);
+          if (error.retryAfterSeconds !== undefined) reply.headers.set("Retry-After", String(error.retryAfterSeconds));
+          return reply;
         }
         const body: unknown = await response.json();
         assertLiveHeatDataset(body, query);
         // Do not forward upstream cookies, authentication headers or error text.
         return new Response(JSON.stringify(body), { status: 200, headers: RESPONSE_HEADERS });
+      } catch {
+        return timedOut ? problem(504, "TIMEOUT", "HEAT took too long to respond. Try again.")
+          : problem(502, "UPSTREAM_UNAVAILABLE", "The connected HEAT service is temporarily unavailable.");
       } finally {
         clearTimeout(timeout);
         request.signal.removeEventListener("abort", abort);

@@ -1,6 +1,7 @@
 import type { Geography, HeatLayer, LayerId, Metric, Period } from "./types.js";
 
-export const MODEL_VERSION = "heat-intelligence-v1.0.0";
+export const MODEL_VERSION = "heat-intelligence-v2.0.0";
+export const GEOGRAPHY_REGISTRY_VERSION = "heat-geographies-v1";
 export const DAY_MS = 86_400_000;
 export const PERIOD_DAYS: Readonly<Record<Period, number>> = { "24h": 1, "7d": 7, "30d": 30 };
 export const PRIVACY_THRESHOLDS = { audience: 20, presence: 50 } as const;
@@ -12,11 +13,11 @@ export function getFreshnessThresholdMs(period: Period, metric?: Metric): number
 }
 
 export const LAYERS: readonly HeatLayer[] = [
-  { id: "events", label: "Events", description: "Public events and measured event interest. Interest is not verified attendance.", unit: "interest signals", color: "#ff873f", access: "public", metrics: ["event_interest"], minimumSampleSize: 0 },
-  { id: "tickets", label: "Ticket demand", description: "Source-reported paid ticket sales by market, with capacity where available.", unit: "tickets sold", color: "#ff604f", access: "workspace", metrics: ["tickets_sold", "ticket_capacity"], minimumSampleSize: 0 },
+  { id: "events", label: "Upcoming events", description: "Published events in the upcoming period. Event counts are separate from measured interest.", unit: "events", color: "#ff873f", access: "public", metrics: [], minimumSampleSize: 0, measurementKind: "listing", timeDirection: "future" },
+  { id: "tickets", label: "Ticket demand", description: "Source-reported ticket quantities. Inspect the metric definition to distinguish order cohorts from payment completion.", unit: "reported ticket quantity", color: "#ff604f", access: "workspace", metrics: ["tickets_sold", "ticket_capacity"], minimumSampleSize: 0 },
   { id: "listeners", label: "Audience", description: "Reported listener cohorts by market. Plays and video views remain separate metrics.", unit: "source-reported listeners", color: "#a78bfa", access: "workspace", metrics: ["listeners", "streams", "views"], minimumSampleSize: PRIVACY_THRESHOLDS.audience },
   { id: "momentum", label: "Momentum", description: "Change against the preceding comparable period using the same source and measured coverage.", unit: "% change", color: "#f472b6", access: "workspace", metrics: ["tickets_sold", "listeners", "event_interest", "streams", "views"], minimumSampleSize: 0 },
-  { id: "opportunity", label: "Tour opportunity", description: "An explainable planning index combining at least two independent signal types. It is not a turnout or sellout probability.", unit: "opportunity index", color: "#e7bd63", access: "workspace", metrics: ["listeners", "streams", "views", "tickets_sold", "event_interest"], minimumSampleSize: 0 },
+  { id: "opportunity", label: "Tour opportunity", description: "A comparable planning index requires audience, ticket demand and event interest. Partial evidence stays visible without a composite score.", unit: "opportunity index", color: "#e7bd63", access: "workspace", metrics: ["listeners", "streams", "views", "tickets_sold", "event_interest"], minimumSampleSize: 0 },
   { id: "presence", label: "Area activity", description: "Thresholded aggregate activity or verified attendance. No individual locations or travel paths.", unit: "reported aggregate count", color: "#46c9d1", access: "workspace", metrics: ["presence", "verified_attendance"], minimumSampleSize: PRIVACY_THRESHOLDS.presence },
 ];
 

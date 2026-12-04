@@ -27,7 +27,7 @@ export function toMapEvents(
       attendanceHigh: r.attendanceHigh,
       starsLastHour: Number(r.starsLastHour),
       isActive:
-        r.startsAt <= now &&
+        r.startsAt != null && r.startsAt <= now &&
         (r.endsAt == null || r.endsAt >= now) &&
         r.status !== "canceled",
       canceled: r.status === "canceled",
@@ -38,7 +38,8 @@ export function toMapEvents(
       title: r.title,
       lat: Number(r.lat),
       lng: Number(r.lng),
-      startsAt: r.startsAt.toISOString() as MapEvent["startsAt"],
+      startsAt: r.startsAt?.toISOString() as MapEvent["startsAt"] ?? null,
+      localDate: r.localDate ?? null, startsAtPrecision: r.startsAtPrecision as MapEvent["startsAtPrecision"], timezone: r.timezone,
       endsAt: r.endsAt ? (r.endsAt.toISOString() as MapEvent["endsAt"]) : null,
       status: r.status,
       category: r.category,
@@ -96,14 +97,14 @@ export function buildClusters(events: MapEvent[], zoom: number): Cluster[] {
  */
 export function buildHeatPoints(events: MapEvent[]): HeatPoint[] {
   return events
-    .filter((e) => e.status !== "canceled")
+    .filter((e) => e.status !== "canceled" && e.heatScore > 0)
     .map((e) => {
       const heat = Math.pow(clamp01(e.heatScore / 100), 1.15);
       const significanceProxy = 400; // neutral prior until attendance data lands
       const scale = clamp01(Math.log1p(significanceProxy) / Math.log1p(50_000));
       const confidenceFactor =
         e.confidence === "verified_live" ? 1 : e.confidence === "high" ? 0.95 : e.confidence === "medium" ? 0.85 : 0.7;
-      const weight = clamp01((0.8 * heat + 0.2 * scale) * confidenceFactor);
+      const weight = clamp01(heat * (0.8 + 0.2 * scale) * confidenceFactor);
       return { lat: e.lat, lng: e.lng, weight: Math.round(weight * 100) / 100 };
     });
 }

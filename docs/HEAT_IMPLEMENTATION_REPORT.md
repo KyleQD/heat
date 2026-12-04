@@ -1,5 +1,10 @@
 # HEAT platform implementation report
 
+> Baseline delivery record. The audit implementation, corrected measurement
+> contracts and new validation evidence are recorded in
+> [AUDIT_IMPLEMENTATION_2026-12-04.md](AUDIT_IMPLEMENTATION_2026-12-04.md).
+> Preserve the baseline test results below as historical evidence.
+
 **Date:** December 4, 2026
 
 **Repository:** `KyleQD/heat`
