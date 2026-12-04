@@ -23,6 +23,7 @@ import { registerStarRoutes } from "./modules/stars/stars.routes.js";
 import { registerRoutingRoutes } from "./modules/routing/routing.routes.js";
 import { registerNativeEventRoutes } from "./modules/native-events/nativeEvents.routes.js";
 import { registerSearchRoutes } from "./modules/search/search.routes.js";
+import { registerIntelligenceRoutes } from "./modules/intelligence/intelligence.routes.js";
 
 export interface HttpErrorShape {
   statusCode?: number;
@@ -39,7 +40,7 @@ declare module "fastify" {
 }
 
 /** Routes that never need session resolution. */
-const PUBLIC_PATH_PREFIXES = ["/v1/health", "/v1/ready", "/v1/config", "/v1/metrics"];
+const PUBLIC_PATH_PREFIXES = ["/v1/health", "/v1/ready", "/v1/config", "/v1/metrics", "/v1/intelligence/layers", "/v1/intelligence/ingest"];
 
 export async function buildApp(envOverride?: Partial<Env>): Promise<FastifyInstance> {
   const env = { ...loadEnv(), ...envOverride };
@@ -164,6 +165,7 @@ export async function buildApp(envOverride?: Partial<Env>): Promise<FastifyInsta
   registerRoutingRoutes(app, db);
   registerNativeEventRoutes(app, db);
   registerSearchRoutes(app, db);
+  registerIntelligenceRoutes(app, db, env);
 
   // -- Housekeeping ----------------------------------------------------------
   // Expired/revoked sessions otherwise accumulate forever.

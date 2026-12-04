@@ -28,6 +28,7 @@ struct HeatApp: App {
                 .environmentObject(environment.stars)
                 .environmentObject(environment.routes)
                 .environmentObject(environment.create)
+                .environmentObject(environment.intelligence)
                 .task { await environment.bootstrap() }
                 .modifier(ScenePhaseFlush())
                 .onOpenURL { url in
@@ -55,6 +56,7 @@ final class AppEnvironment: ObservableObject {
     let stars: StarStore
     let routes: RouteStore
     let create: CreateStore
+    let intelligence: IntelligenceStore
 
     /// Shared camera command surface (UI + deep links).
     let camera = MapCameraCommand()
@@ -94,6 +96,7 @@ final class AppEnvironment: ObservableObject {
         #endif
         let tokens = KeychainTokenStore()
         api = APIClient(baseURL: URL(string: baseURL)!, tokens: tokens)
+        intelligence = IntelligenceStore(api: api)
 
         // Telemetry batches flush to the API; failures are silent by design.
         let weakAPI = api

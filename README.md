@@ -1,4 +1,35 @@
-# HEAT — Map-first event discovery
+# HEAT — Geographic intelligence for Flow and Tourify
+
+
+HEAT is the standalone map experience and shared location intelligence layer for
+Flow and Tourify. It combines public event discovery with authorized ticket,
+audience, momentum, tour-opportunity, and aggregate community layers.
+
+## December 2026 platform expansion
+
+- [Platform master plan](docs/HEAT_PLATFORM_MASTER_PLAN.md): product scope,
+  source feasibility, architecture, interpretation, privacy, and rollout gates.
+- [Implementation report](docs/HEAT_IMPLEMENTATION_REPORT.md): what is built,
+  verification evidence, activation requirements, and current limitations.
+- [Web application](apps/web/README.md): responsive HEAT map and Flow/Tourify widgets.
+- [Shared intelligence](packages/intelligence/README.md): measured-window and scoring rules.
+- [Host integration](integrations/flow/README.md): SDK, verified proxy, and ticket bridge.
+- [Native iOS integration](apps/ios/INTELLIGENCE.md): layers and authorized workspace wiring.
+
+Try the explicitly labeled sample experience:
+
+```bash
+npm ci
+VITE_HEAT_DEMO=true npm run dev
+```
+
+`npm run build:web` builds the live-by-default web client. Set `VITE_HEAT_DEMO=true`
+only for an intentional sample build. Live errors never fall back to synthetic data.
+The new private API is disabled by default until server credentials, workspace
+membership, and upstream authorized aggregates are provisioned. Existing public
+event flows remain available.
+
+## Existing consumer vertical slice
 
 > Open HEAT in Las Vegas → see seeded events → select → star → switch to
 > Starred → GO → preview route → launch Maps → create a new event → see it appear.
@@ -11,7 +42,10 @@ display, heat overlay, marker priority, clusters).
 
 ---
 
-## Repository layout
+## Original consumer repository layout
+
+The expansion additionally adds `apps/web`, `packages/intelligence`,
+`packages/widget`, and `integrations/flow`, documented above.
 
 ```
 heat/
@@ -61,7 +95,9 @@ native creation — all against your local API.
 ### Tests
 
 ```bash
-npm test                                    # API: 42 unit+integration tests (needs docker db up)
+npm run typecheck                          # All TypeScript workspaces
+npm test                                   # Workspace suites; see API README for DB prerequisites
+HEAT_INTELLIGENCE_DATABASE_TESTS=1 npm test --workspace @heat/api -- test/intelligence.database.test.ts
 cd apps/ios/HeatKit && swift build && swift run heatkit-check   # 32 core-logic checks, no Xcode needed
 ```
 
@@ -93,18 +129,19 @@ cd apps/ios/HeatKit && swift build && swift run heatkit-check   # 32 core-logic 
 | POST | `/v1/events/duplicate-check` | optional | pre-publish candidates |
 | POST | `/v1/events` | required | idempotency-key; duplicate guard 409 + override header |
 | GET | `/v1/search` | optional | events then venues |
+| GET | `/v1/intelligence/layers` | – | shared layer and source capability metadata |
+| GET | `/v1/intelligence/map` | public / member | bounded events or typed private workspace analytics |
+| POST | `/v1/intelligence/ingest` | scoped connector | authorized aggregate revisions; idempotent receipts |
 
 Stable error codes: `INVALID_REQUEST, AUTH_REQUIRED, FORBIDDEN, RATE_LIMITED,
 EVENT_NOT_FOUND, VENUE_NOT_FOUND, DUPLICATE_EVENT_LIKELY, ROUTE_UNAVAILABLE,
 PROVIDER_UNAVAILABLE, LOCATION_REQUIRED, IDEMPOTENCY_CONFLICT, INTERNAL_ERROR`.
 
-## What ships next (per suite roadmap)
+## Roadmap references
 
-Phases 7–12 attach provider ingestion, the resolution engine and the real HEAT
-engine behind feature flags that already exist (`ticketmaster_enabled`,
-`seatgeek_enabled`, `predicthq_enabled` …). Phases 13–17 add moderation,
-privacy hardening and pilot/beta operations. The mobile contract above does not
-change when those land — score/model versions ride server config.
-
-See `docs/IMPLEMENTATION_REPORT.md` for the phase-by-phase gate status and
-known issues.
+The historical event-discovery delivery is recorded in
+`docs/IMPLEMENTATION_REPORT.md`. The current cross-product expansion and its
+activation gates are in `docs/HEAT_PLATFORM_MASTER_PLAN.md` and
+`docs/HEAT_IMPLEMENTATION_REPORT.md`. Provider ingestion and existing event
+contracts remain in place; private aggregate analytics use their own versioned
+model and feature gate.

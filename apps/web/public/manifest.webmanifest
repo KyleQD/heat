@@ -1,0 +1,12 @@
+{
+  "name": "HEAT — Location intelligence",
+  "short_name": "HEAT",
+  "description": "Your map for events, audiences, and your next move.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#101313",
+  "theme_color": "#101313",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

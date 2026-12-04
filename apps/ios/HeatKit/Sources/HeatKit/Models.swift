@@ -134,6 +134,10 @@ public struct HeatPoint: Codable, Hashable, Sendable {
     public let lng: Double
     /// Visual weight 0..1 — server-owned transform f(HEAT)×g(significance).
     public let weight: Double
+
+    public init(lat: Double, lng: Double, weight: Double) {
+        self.lat = lat; self.lng = lng; self.weight = weight
+    }
 }
 
 public struct ClusterPoint: Codable, Hashable, Sendable {

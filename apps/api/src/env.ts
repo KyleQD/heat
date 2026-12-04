@@ -15,6 +15,10 @@ const envSchema = z
     PREDICTHQ_API_KEY: z.string().optional(),
     ROUTING_PROVIDER_KEY: z.string().optional(),
     ADMIN_TOKEN: z.string().optional(),
+    // Public event intelligence uses existing tables. Private analytics and
+    // server-to-server ingestion stay disabled until storage/account linkage is ready.
+    HEAT_INTELLIGENCE_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+    HEAT_INTELLIGENCE_CONNECTORS: z.string().max(100_000).optional(),
     // HEAT-C003 — optional shared cache; absent = single-node in-memory mode.
     REDIS_URL: z.string().optional(),
     // HEAT-C007 — injected by CI into images so /v1/health reports provenance.

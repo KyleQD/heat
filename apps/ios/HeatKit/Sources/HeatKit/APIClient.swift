@@ -16,6 +16,9 @@ public enum HEATErrorCode: String, Sendable {
     case locationRequired = "LOCATION_REQUIRED"
     case idempotencyConflict = "IDEMPOTENCY_CONFLICT"
     case internalError = "INTERNAL_ERROR"
+    case workspaceAccessDenied = "WORKSPACE_ACCESS_DENIED"
+    case intelligenceDisabled = "INTELLIGENCE_DISABLED"
+    case intelligenceNotReady = "INTELLIGENCE_NOT_READY"
     // Client-side synthesized codes
     case networkOffline
     case decodingFailed
@@ -208,6 +211,42 @@ public final class APIClient: @unchecked Sendable {
         if q.includeStarredState { items.append("includeStarredState=true") }
         let url = baseURL.appendingPathComponent("/v1/map/events?\(items.joined(separator: "&"))")
         let data = try await request("GET", url: url)
+        return try decode(data)
+    }
+
+    // -- Shared intelligence (Flow / Tourify / HEAT) -------------------------
+
+    public func intelligenceMap(layer: IntelligenceLayer, period: IntelligencePeriod,
+                                viewport: IntelligenceViewport, workspaceId: UUID? = nil,
+                                subjectId: String? = nil, subjectType: IntelligenceSubjectType? = nil) async throws -> IntelligenceDataset {
+        if layer.requiresWorkspace && (workspaceId == nil || tokens.load() == nil) {
+            throw HEATError(code: .authRequired, message: "Connect a workspace to view this layer.")
+        }
+        if (subjectId != nil && subjectType == nil)
+            || (layer.requiresWorkspace && subjectType == nil)
+            || (layer == .events && (workspaceId != nil || subjectId != nil || subjectType != nil)) {
+            throw HEATError(code: .invalidRequest, message: "Invalid workspace or subject filter")
+        }
+        if let subjectId, (subjectId.count > 128
+            || subjectId.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]*$", options: .regularExpression) == nil) {
+            throw HEATError(code: .invalidRequest, message: "Invalid subject identifier")
+        }
+        guard var url = URLComponents(url: baseURL.appendingPathComponent("v1/intelligence/map"),
+                                     resolvingAgainstBaseURL: false) else {
+            throw HEATError(code: .invalidRequest, message: "Invalid API URL")
+        }
+        // URLQueryItem prevents subject identifiers from injecting query fields.
+        url.queryItems = [
+            URLQueryItem(name: "layer", value: layer.rawValue),
+            URLQueryItem(name: "period", value: period.rawValue),
+            URLQueryItem(name: "bbox", value: viewport.bbox),
+            URLQueryItem(name: "zoom", value: String(viewport.zoom)),
+        ]
+        if let workspaceId { url.queryItems?.append(URLQueryItem(name: "workspaceId", value: workspaceId.uuidString)) }
+        if let subjectId, !subjectId.isEmpty { url.queryItems?.append(URLQueryItem(name: "subjectId", value: subjectId)) }
+        if let subjectType { url.queryItems?.append(URLQueryItem(name: "subjectType", value: subjectType.rawValue)) }
+        guard let resolved = url.url else { throw HEATError(code: .invalidRequest, message: "Invalid map query") }
+        let data = try await rawRequest("GET", url: resolved, authenticated: layer.requiresWorkspace)
         return try decode(data)
     }
 

@@ -51,6 +51,7 @@ struct MapCanvas: View {
     var events: [MapEvent]
     var clusters: [ClusterPoint]
     var heatPoints: [HeatPoint]
+    var heatTint: Color? = nil
     var routePolyline: [Coordinate]
     var destination: Coordinate?
     var isCreateMode: Bool
@@ -70,6 +71,7 @@ struct MapCanvas: View {
             events: events,
             clusters: clusters,
             heatPoints: heatPoints,
+            heatTint: heatTint,
             routePolyline: routePolyline,
             destination: destination,
             isCreateMode: isCreateMode,
@@ -95,6 +97,7 @@ struct MKMapViewRepresentable: UIViewRepresentable {
     let events: [MapEvent]
     let clusters: [ClusterPoint]
     let heatPoints: [HeatPoint]
+    let heatTint: Color?
     let routePolyline: [Coordinate]
     let destination: Coordinate?
     let isCreateMode: Bool
@@ -137,6 +140,7 @@ struct MKMapViewRepresentable: UIViewRepresentable {
         context.coordinator.sync(events: events,
                                  clusters: clusters,
                                  heatPoints: heatPoints,
+                                 heatTint: heatTint.map { UIColor($0) },
                                  polyline: routePolyline,
                                  destination: destination,
                                  pin: pinCoordinate,
@@ -172,13 +176,13 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
 
     // MARK: Syncing overlays/annotations (batched, diffed by id)
 
-    func sync(events: [MapEvent], clusters: [ClusterPoint], heatPoints: [HeatPoint],
+    func sync(events: [MapEvent], clusters: [ClusterPoint], heatPoints: [HeatPoint], heatTint: UIColor?,
               polyline: [Coordinate], destination: Coordinate?, pin: Coordinate?,
               selectedId: UUID?, starredIds: Set<UUID>) {
         guard let map = mapView ?? lastMap else { return }
 
         // Heat overlay layer (L1): throttled updates per perf budget.
-        syncHeat(heatPoints, on: map)
+        syncHeat(heatPoints, tint: heatTint, on: map)
 
         // Event + cluster annotations (L2/L3).
         var next: [String: MKAnnotation] = [:]
@@ -236,21 +240,29 @@ final class CanvasCoordinator: NSObject, MKMapViewDelegate {
     }
 
     private var heatOverlays: [MKOverlay] = []
-    private var lastHeatSync = Date.distantPast
+    private var lastHeatPoints: [HeatPoint] = []
+    private var lastHeatTint: UIColor?
+    private var lastHeatZoom: Int?
     private var routeOverlays: [MKOverlay] = []
 
-    /// Heat layer refreshes are throttled (perf budget §1.10).
-    private func syncHeat(_ points: [HeatPoint], on map: MKMapView) {
-        let now = Date()
-        guard now.timeIntervalSince(lastHeatSync) > 0.8 else { return }
-        lastHeatSync = now
-        map.removeOverlays(heatOverlays)
+    /// Diffing avoids redundant work while clearing private data immediately
+    /// on a layer/workspace change. A time throttle must not keep old overlays.
+    private func syncHeat(_ points: [HeatPoint], tint: UIColor?, on map: MKMapView) {
         let zoomBand = currentZoomBand(map)
-        let radiusBase: CLLocationDistance = zoomBand >= 15 ? 160 : zoomBand >= 13 ? 320 : 520
+        guard points != lastHeatPoints || tint != lastHeatTint || zoomBand != lastHeatZoom else { return }
+        lastHeatPoints = points
+        lastHeatTint = tint
+        lastHeatZoom = zoomBand
+        map.removeOverlays(heatOverlays)
+        // Intelligence coordinates represent whole markets, not a person's
+        // precise position. Give those aggregates a city-scale visual footprint.
+        let radiusBase: CLLocationDistance = tint == nil
+            ? (zoomBand >= 15 ? 160 : zoomBand >= 13 ? 320 : 520)
+            : (zoomBand >= 12 ? 6500 : zoomBand >= 8 ? 14000 : 45000)
         heatOverlays = points.map { point in
             HeatCircleOverlay(center: CLLocationCoordinate2D(latitude: point.lat, longitude: point.lng),
                               radius: radiusBase + radiusBase * point.weight,
-                              weight: point.weight)
+                              weight: point.weight, tint: tint)
         }
         map.addOverlays(heatOverlays)
     }
