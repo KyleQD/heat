@@ -162,8 +162,9 @@ the user's newer Flow working tree or claiming that deployed Flow was connected.
 | All TypeScript workspace typechecks | Passed, including new web app, API, domain intelligence and widget SDK. |
 | Shared intelligence tests | 34 passed. |
 | Widget, proxy and native aggregate bridge tests | 63 passed: 36 SDK/proxy and 27 bridge. |
-| Existing plus initial expanded API suite | 127 passed during the full PostgreSQL-enabled run. |
-| Final affected API suites after four additional regressions | 31 passed: 25 Fastify fixture and six actual database tests. Current API inventory is 131; the last run was intentionally scoped to affected tests. |
+| Full API suite | 131 passed across 11 test files, including six actual database tests with SCRAM password authentication matching CI. |
+| API contract compatibility regressions | Four passed, covering persisted legacy event/venue IDs and strict newly generated route IDs after the Zod upgrade. |
+| Production dependency audit | Passed with zero reported vulnerabilities after updating Fastify, Zod and transitive fast-uri. |
 | Postgres/PostGIS | PostgreSQL 17.12 and PostGIS 3.5.2; all migrations 0001–0023 applied. |
 | Migration 0023 rollback and reapplication | Both passed after dependency-order correction. |
 | Web production build | Passed with TypeScript and Vite. |
@@ -177,6 +178,19 @@ provision memberships, pooled context reset, idempotent revisions and rollback.
 A regression with 5,400 hourly presence rows proves unrelated data does not
 consume the listener query cap and presence resolves to nine latest city
 snapshots rather than accumulated people.
+
+CI now installs all workspaces, typechecks the added packages and web app, runs
+contract/intelligence/widget tests, builds the web client, and enables the real
+PostGIS suite. Existing dependency audit, migration rollback and native gates
+remain enabled. The initial GitHub native jobs were queued; no native success
+is claimed from the local checks.
+
+The production audit required Fastify 5.12.8, Zod 4.6.7 and fast-uri 4.2.4/3.1.9
+in the resolved lockfile. Zod 4 strengthens UUID validation. Persisted legacy
+event/venue identifiers retain their historical GUID-shaped acceptance using
+`z.guid()`, while newly generated route IDs and private workspace IDs retain
+strict UUID validation. No persisted identifiers were remapped. This follows
+the [official Zod migration guide](https://zod.dev/v4/changelog).
 
 Late review also fixed typed workspace query serialization, filtered shortlist
 loss, result-selection camera reset, initial widget bounds/zoom, obsolete capacity

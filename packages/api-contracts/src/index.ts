@@ -31,6 +31,11 @@ export type IsoDateTime = z.infer<typeof isoDateTime>;
 export const latitude = z.number().min(-90).max(90);
 export const longitude = z.number().min(-180).max(180);
 
+// Historical persisted event/venue IDs include deterministic UUID-shaped seed
+// values without RFC variant bits. Preserve the established /v1 identifier
+// contract with Zod 4's GUID validator; new route request IDs remain strict UUIDs.
+export const persistedEntityId = z.guid();
+
 // ---------------------------------------------------------------------------
 // Errors — stable code + message + requestId. Clients branch on `code`.
 // ---------------------------------------------------------------------------
@@ -108,7 +113,7 @@ export type MapEventsQuery = z.infer<typeof mapEventsQuerySchema>;
 
 /** Summary marker record. Bounded; no descriptions/images/raw payloads. */
 export const mapEventSchema = z.object({
-  id: z.string().uuid(),
+  id: persistedEntityId,
   title: z.string(),
   lat: latitude,
   lng: longitude,
@@ -167,7 +172,7 @@ export type MapEventsResponse = z.infer<typeof mapEventsResponseSchema>;
 // ---------------------------------------------------------------------------
 
 export const eventDetailResponseSchema = z.object({
-  id: z.string().uuid(),
+  id: persistedEntityId,
   title: z.string(),
   description: z.string().nullable(),
   category: z.string(),
@@ -176,7 +181,7 @@ export const eventDetailResponseSchema = z.object({
   visibilityStatus: z.string().optional(),
   venue: z
     .object({
-      id: z.string().uuid().nullable(),
+      id: persistedEntityId.nullable(),
       name: z.string().nullable(),
       address: z.string().nullable(),
       locality: z.string().nullable(),
@@ -236,7 +241,7 @@ export const searchQuerySchema = z.object({
 export const searchResultSchema = z.union([
   z.object({
     type: z.literal("event"),
-    eventId: z.string().uuid(),
+    eventId: persistedEntityId,
     title: z.string(),
     subtitle: z.string().nullable(),
     lat: latitude,
@@ -246,7 +251,7 @@ export const searchResultSchema = z.union([
   }),
   z.object({
     type: z.literal("venue"),
-    venueId: z.string().uuid(),
+    venueId: persistedEntityId,
     name: z.string(),
     locality: z.string().nullable(),
     lat: latitude,
@@ -265,14 +270,14 @@ export type SearchResponse = z.infer<typeof searchResponseSchema>;
 // ---------------------------------------------------------------------------
 
 export const starResponseSchema = z.object({
-  eventId: z.string().uuid(),
+  eventId: persistedEntityId,
   starred: z.boolean(),
   starCount: z.number().int().min(0),
 });
 export type StarResponse = z.infer<typeof starResponseSchema>;
 
 export const starredEventItemSchema = z.object({
-  eventId: z.string().uuid(),
+  eventId: persistedEntityId,
   title: z.string(),
   venueName: z.string().nullable(),
   startsAt: isoDateTime,
@@ -294,7 +299,7 @@ export type StarredEventsResponse = z.infer<typeof starredEventsResponseSchema>;
 
 export const routePreviewRequestSchema = z
   .object({
-    eventId: z.string().uuid(),
+    eventId: persistedEntityId,
     origin: z.object({ lat: latitude, lng: longitude }),
     modes: z.array(z.enum(TRAVEL_MODES)).min(1).max(4),
   })
@@ -326,7 +331,7 @@ export const routePreviewResponseSchema = z.object({
 export type RoutePreviewResponse = z.infer<typeof routePreviewResponseSchema>;
 
 export const navigationStartRequestSchema = z.object({
-  eventId: z.string().uuid(),
+  eventId: persistedEntityId,
   mode: z.enum(TRAVEL_MODES),
   provider: z.enum(NAVIGATION_PROVIDERS),
   routeRequestId: z.string().uuid().nullable().optional(),
@@ -345,7 +350,7 @@ export const createLocationSchema = z.object({
   lat: latitude,
   lng: longitude,
   /** Canonical venue to attach instead of a free coordinate. */
-  venueId: z.string().uuid().nullable().optional(),
+  venueId: persistedEntityId.nullable().optional(),
 });
 
 export const createEventRequestSchema = z
@@ -380,7 +385,7 @@ export const createEventRequestSchema = z
 export type CreateEventRequest = z.infer<typeof createEventRequestSchema>;
 
 export const duplicateCandidateSchema = z.object({
-  eventId: z.string().uuid(),
+  eventId: persistedEntityId,
   title: z.string(),
   venueName: z.string().nullable(),
   startsAt: isoDateTime,

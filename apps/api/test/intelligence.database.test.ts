@@ -26,7 +26,7 @@ describe.skipIf(!enabled)("intelligence real database isolation", () => {
     admin = new pg.Pool({ connectionString });
     // Role is a test-only login inheriting real production runtime grants.
     await admin.query(`DROP ROLE IF EXISTS ${runtimeRole}`);
-    await admin.query(`CREATE ROLE ${runtimeRole} LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT`);
+    await admin.query(`CREATE ROLE ${runtimeRole} LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT PASSWORD 'local-fixture-only'`);
     await admin.query(`GRANT heat_api TO ${runtimeRole}`);
     // Each client sets the real role so RLS policies target heat_api directly.
     const runtimeUrl = new URL(connectionString);
