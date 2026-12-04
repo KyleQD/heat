@@ -60,7 +60,15 @@ cd apps/ios/HeatKit
 swift test
 ```
 
-Then generate the Xcode project with the existing `project.yml` workflow and
-build the iOS simulator target. This implementation was authored in Linux without
-Swift or Xcode, so native compilation, these Swift tests and simulator interaction
-are **not verified here**. The JavaScript widget/proxy tests run separately.
+GitHub macOS CI at code revision
+`cc2d45b58568fe801f804150ebbe19f9ba340bab` passed `swift build`, all 49 verification
+harness checks and 32 XCTest cases, including these seven intelligence tests.
+The generated simulator app build and unsigned staging archive also passed,
+including archive-content validation. The app-scheme tests also passed. All
+four jobs in [CI run 47410117776](https://github.com/KyleQD/heat/actions/runs/47410117776)
+completed successfully at 11:47 a.m. Pacific on December 4, 2026.
+
+The local environment does not have Swift/Xcode. To repeat native checks, generate
+the project using `project.yml` and build/test the simulator target on macOS.
+Physical-device interaction, account linking, accessibility and distribution
+validation remain release work. JavaScript widget/proxy tests run separately.

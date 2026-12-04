@@ -36,7 +36,7 @@ of the service contracts are separate from activation of production sources.
 | Widget SDK | `packages/widget` | Implemented and tested: validated URLs/options, mount/update/destroy, same-origin client, HEAT/Flow/Tourify themes. |
 | Host integration | `integrations/flow` | Optional React wrapper, authenticated server proxy, explicit per-member HEAT linkage callbacks. Host wiring and identity linkage remain activation work. |
 | Ticket bridge | `integrations/flow/ticket-bridge.server.ts` | Implemented and tested: complete snapshot normalization, alias deduplication, refunds, daily revisions, city/capacity handling, scoped ingestion sender. |
-| Native iOS extension | `apps/ios` | Swift source and seven tests authored. Compilation and native tests were not run; Swift/Xcode is unavailable in this environment. |
+| Native iOS extension | `apps/ios` | Implemented. GitHub macOS CI passed the core build/tests, simulator app build and staging archive validation. App-scheme tests also passed; physical-device validation remains. |
 | Product plan | `docs/HEAT_PLATFORM_MASTER_PLAN.md` | Product surfaces, acquisition feasibility, interpretation, architecture, privacy, rollout gates and source references. |
 
 ## Product behavior
@@ -170,7 +170,9 @@ the user's newer Flow working tree or claiming that deployed Flow was connected.
 | Web production build | Passed with TypeScript and Vite. |
 | Browser map interactions | Actual geography/heat, layer changes, location list, tour selection, route sketch, saved view and data-mode controls exercised. |
 | Responsive browser checks | 390px mobile and 390×460 Flow embed rendered; no horizontal overflow. Mobile list overlay opened. |
-| Native iOS | Not compiled or executed in this environment. Seven new tests await Swift/Xcode. |
+| Native Swift core in GitHub CI | Swift build, 49 verification checks and 32 XCTest cases passed, including all seven new intelligence tests. |
+| Native simulator build and staging archive | Both passed in GitHub macOS CI, including archive-content validation. |
+| Native app-scheme tests | Passed in GitHub macOS CI. All four jobs in the verified implementation run completed successfully. |
 
 The real database tests use a non-owner, non-superuser `heat_api` role. They
 exercise FORCE RLS, membership revocation, cross-workspace denial, inability to
@@ -182,8 +184,14 @@ snapshots rather than accumulated people.
 CI now installs all workspaces, typechecks the added packages and web app, runs
 contract/intelligence/widget tests, builds the web client, and enables the real
 PostGIS suite. Existing dependency audit, migration rollback and native gates
-remain enabled. The initial GitHub native jobs were queued; no native success
-is claimed from the local checks.
+remain enabled. Native checks ran on GitHub macOS runners because the local
+environment has no Swift/Xcode toolchain. These results were observed for code
+revision `cc2d45b58568fe801f804150ebbe19f9ba340bab` in
+[CI run 47410117776](https://github.com/KyleQD/heat/actions/runs/47410117776)
+at 11:47 a.m. Pacific on December 4, 2026. This report was finalized after that
+implementation run; subsequent documentation edits do not change the tested
+application code. Simulator/CI verification does not replace physical-device
+testing, product acceptance or App Store distribution.
 
 The production audit required Fastify 5.12.8, Zod 4.6.7 and fast-uri 4.2.4/3.1.9
 in the resolved lockfile. Zod 4 strengthens UUID validation. Persisted legacy
@@ -213,8 +221,8 @@ window boundaries. No production database migrations were executed.
 4. **Audience pilot:** add consented coarse Flow collection or authorized artist
    report ingestion. Connect provider-specific OAuth/imports according to actual
    entitlement; keep listeners, streams and views distinct.
-5. **Native beta:** compile/test the iOS changes on simulator and device;
-   validate host account linking, stale overlays, location permissions,
+5. **Native beta:** test the verified build on physical
+   devices; validate host account linking, stale overlays, location permissions,
    accessibility, performance and battery use. Define the Android rollout.
 6. **Broader intelligence:** expand canonical markets, add competition and
    routing costs, backtest forecasts, and enable presence only after the complete

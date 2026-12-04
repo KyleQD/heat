@@ -280,9 +280,10 @@ useful explicit state; it never falls back to unmarked fixtures.
 On mobile, the map stays primary and the location list is a bottom/overlay surface.
 The native app retains event selection, stars, directions, and creation. Web
 supports a mobile app-like manifest; Android native delivery is a later gate.
-The new iOS source has not yet been validated by an Xcode build, simulator run or
-physical-device test. Web/browser checks do not establish native compilation or
-App Store readiness, and the web manifest is not a delivered Android native app.
+GitHub macOS CI has validated the native Swift core, simulator app build,
+app-scheme tests and staging archive; the implementation report records evidence.
+Physical-device/product testing and App Store distribution remain release gates.
+The web manifest does not constitute an Android native application.
 
 Widgets reuse the same map contract. Flow uses softer sky-blue presentation;
 Tourify uses its dark purple tools identity; HEAT retains ember. Public widgets
@@ -318,13 +319,13 @@ traffic and real device measurement rather than presenting untested SLOs as achi
 | --- | --- | --- | --- |
 | Foundation | Shared registry/contracts, ingestion, corrections, authorization, new data schema | Deterministic scoring, isolated workspaces, retries/corrections and migrations verified | Implemented; validation recorded in implementation report. |
 | Review experience | Responsive web map, six layers, explanations, shortlist, saved views, source transparency and embeds | Usable map/list interactions, honest demo/live state, compatible renderer | Implemented and browser-reviewed. |
-| Native extension | iOS layer selection, contracts, overlays, evidence, private connection states | Build and simulator tests on macOS/Xcode plus real device checks | Source implemented; native build remains to run. |
+| Native extension | iOS layer selection, contracts, overlays, evidence, private connection states | Build and simulator tests on macOS/Xcode plus real device checks | Core tests, simulator build, app-scheme tests and archive verified in CI; physical-device acceptance remains. |
 | First-party activation | Production migration, runtime role separation, identity linkage, host proxy/widget insertion, ticket exporter | One authorized artist/organizer workspace end to end; no cross-workspace access | Connection/deployment work remains; no production mutation was attempted. |
 | External sources | Ticketmaster activation, Eventbrite orders, authorized music/video reports/imports | Credentials/entitlements, correct metric mappings, freshness, backfills and errors verified | Existing Ticketmaster adapter retained; additional connector execution remains. |
 | Prediction and tour operations | Calibrated forecasts, venue/date fit, road itinerary, budget and routing optimization | Historical backtests and actual organizer/artist workflows | Planned; v1 exposes explainable evidence and shortlist only. |
 | Broader mobile and scale | Android, expanded regions, spatial tiles, public aggregate presence if approved | Native QA, source rights, capacity/cost validation and privacy release review | Planned. |
 
-The immediate activation order is: validate the native build, establish the shared
+The immediate activation order is: complete native acceptance, establish the shared
 identity link, provision the private schema/roles in the selected environment,
 connect one Tourify ticket source, install one Flow public widget, connect one
 authorized artist audience report, then expand sources and predictive capability.
