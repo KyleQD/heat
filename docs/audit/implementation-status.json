@@ -655,19 +655,30 @@
   ],
   "verification": {
     "local_tests": {
-      "api": 170,
+      "api": 195,
       "intelligence": 53,
       "widget_host_bridge": 119,
       "web": 29,
       "api_contracts": 4,
       "config": 4,
-      "total": 379
+      "total": 421,
+      "host_package": 17
     },
     "typecheck": "passed_all_typescript_workspaces",
     "production_dependency_audit": "zero_vulnerabilities",
     "identity_migration_rollback_reapply": "passed_isolated_postgres",
     "native_verification": "Authoritative macOS build/test/archive results are attached to the implementation commit on PR #4.",
     "pr": "https://github.com/KyleQD/heat/pull/4",
-    "external_gates_are_not_completed_by_automated_tests": true
+    "external_gates_are_not_completed_by_automated_tests": true,
+    "activation_followup": {
+      "report": "docs/ACTIVATION_CONTINUATION_2026-12-04.md",
+      "migration_count": 28,
+      "fresh_restricted_migrator_tests": 11,
+      "worker_role_tests": 4,
+      "packaged_process_smoke": "passed_staged_filesystem_node24; final_node22_image_is_ci_gate",
+      "host_subpath_build": "passed_reproducible_builds_and_isolated_esm_consumer",
+      "host_planner": "passed_38_additions_one_conflict_zero_host_writes",
+      "production_activation": "requires_current_authoritative_host_and_dedicated_target"
+    }
   }
 }

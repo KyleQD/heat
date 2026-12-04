@@ -11,10 +11,12 @@
  *   mobile release. Every calculation writes an inspectable snapshot row.
  */
 import type { Queryable } from "../../db/pool.js";
+import type { Pool } from "pg";
 import { attendanceDisplayText } from "../../lib/attendance.js";
 import type { AttendanceEstimateType } from "@heat/domain";
 
 export const SCORING_MODEL_VERSION = "heat-v0.2-source-prior";
+type HeatDatabase = Pick<Pool, "query" | "connect">;
 
 interface LifecycleWeight {
   expected: number;
@@ -240,7 +242,7 @@ async function loadSignals(
             v.capacity AS "venueCapacity",
             e.source_attendance_prior AS "sourceAttendancePrior"
      FROM events e LEFT JOIN venues v ON v.id = e.venue_id
-     WHERE e.id = $1 AND e.deleted_at IS NULL`,
+     WHERE e.id = $1 AND e.deleted_at IS NULL FOR UPDATE OF e`,
     [eventId],
   );
   const row = ev.rows[0];
@@ -303,66 +305,91 @@ export interface RecalcOutcome {
 
 /** Recalculates one event: writes a snapshot + updates canonical columns. */
 export async function recalculateEventHeat(
-  db: Queryable,
+  db: HeatDatabase,
   eventId: string,
+  signal?: AbortSignal,
 ): Promise<RecalcOutcome | null> {
-  const signals = await loadSignals(db, eventId);
-  if (!signals) return null;
-  const result = computeHeat(signals);
+  signal?.throwIfAborted();
+  const client = await db.connect();
+  let discardConnection = false;
+  try {
+    await client.query("BEGIN");
+    const signals = await loadSignals(client, eventId);
+    signal?.throwIfAborted();
+    if (!signals) {
+      await client.query("COMMIT");
+      return null;
+    }
+    const result = computeHeat(signals);
 
-  const prior = await db.query<{ score: string | null }>(
-    "SELECT heat_score AS score FROM events WHERE id = $1",
-    [eventId],
-  );
-  const priorScore =
-    prior.rows[0]?.score != null ? Number(prior.rows[0].score) : null;
-  const changedMaterially =
-    priorScore == null || Math.abs(priorScore - result.score) >= 2;
+    const prior = await client.query<{ score: string | null }>(
+      "SELECT heat_score AS score FROM events WHERE id = $1",
+      [eventId],
+    );
+    const priorScore =
+      prior.rows[0]?.score != null ? Number(prior.rows[0].score) : null;
+    const changedMaterially =
+      priorScore == null || Math.abs(priorScore - result.score) >= 2;
 
-  await db.query(
-    `UPDATE events SET
+    await client.query(
+      `UPDATE events SET
        heat_score = $2, heat_confidence = $3,
        attendance_low = $4, attendance_high = $5, attendance_estimate_type = $6,
        heat_calculated_at = now(), heat_model_version = $7
      WHERE id = $1`,
-    [
-      eventId,
-      result.score,
-      result.confidence,
-      result.attendanceLow,
-      result.attendanceHigh,
-      result.attendanceType,
-      SCORING_MODEL_VERSION,
-    ],
-  );
-  await db.query(
-    `INSERT INTO event_heat_snapshots (
+      [
+        eventId,
+        result.score,
+        result.confidence,
+        result.attendanceLow,
+        result.attendanceHigh,
+        result.attendanceType,
+        SCORING_MODEL_VERSION,
+      ],
+    );
+    await client.query(
+      `INSERT INTO event_heat_snapshots (
        event_id, calculated_at, heat_score, heat_confidence,
        expected_score, intent_score, presence_score, momentum_score,
        attendance_low, attendance_high, trend, scoring_model_version, input_version, diagnostic
      ) VALUES ($1, now(), $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, 'signals-v2-source-prior', $11)`,
-    [
-      eventId,
-      result.score,
-      result.confidence,
-      result.components.expected,
-      result.components.intent,
-      result.components.presence,
-      result.components.momentum,
-      result.attendanceLow,
-      result.attendanceHigh,
-      SCORING_MODEL_VERSION,
-      JSON.stringify({ phase: result.phase }),
-    ],
-  );
-  return { result, changedMaterially };
+      [
+        eventId,
+        result.score,
+        result.confidence,
+        result.components.expected,
+        result.components.intent,
+        result.components.presence,
+        result.components.momentum,
+        result.attendanceLow,
+        result.attendanceHigh,
+        SCORING_MODEL_VERSION,
+        JSON.stringify({ phase: result.phase }),
+      ],
+    );
+    signal?.throwIfAborted();
+    await client.query("COMMIT");
+    return { result, changedMaterially };
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // An unconfirmed rollback must never return an open or failed
+      // transaction to the pool for an unrelated request.
+      discardConnection = true;
+    }
+    throw error;
+  } finally {
+    client.release(discardConnection);
+  }
 }
 
 /** Bounded migration/source-refresh catch-up. Retired scores must not depend
  * on a future user interaction before they are recomputed from source priors. */
 export async function refreshEventHeatModel(
-  db: Queryable,
+  db: HeatDatabase,
   limit = 200,
+  signal?: AbortSignal,
 ): Promise<{ processed: number; failed: number }> {
   if (!Number.isInteger(limit) || limit < 1 || limit > 500)
     throw new Error("Heat refresh batch must be 1–500 events");
@@ -378,8 +405,9 @@ export async function refreshEventHeatModel(
   let processed = 0,
     failed = 0;
   for (const row of result.rows) {
+    signal?.throwIfAborted();
     try {
-      if (await recalculateEventHeat(db, row.id)) processed++;
+      if (await recalculateEventHeat(db, row.id, signal)) processed++;
     } catch {
       failed++;
     }
@@ -402,7 +430,7 @@ export class HeatRecalculator {
   }
 
   constructor(
-    private readonly getDb: () => Queryable,
+    private readonly getDb: () => HeatDatabase,
     private readonly intervalMs = 20_000,
   ) {}
 

@@ -59,12 +59,24 @@ aggregate model before they can be admitted.
 
 ## Web build and widgets
 
+Use the source-pinned host packager in `../packaging/README.md` to build and
+verify the `/heat/` mount. An ordinary Vite root build is insufficient: assets
+and the web manifest must use the subpath, and Next needs an entry route or
+reviewed rewrite for a directory index. The package includes both. Its planner
+only reports proposed additions/conflicts and never modifies a host checkout.
+
 Serve the web bundle on the host origin, for example at `/heat/`. Configure its
 build with `VITE_HEAT_API_BASE=/api/heat` and
 `VITE_HEAT_HOST_SIGN_IN_URL=/heat/connect`. Keep `VITE_HEAT_MAP_ENDPOINT` unset
 so the full API prefix is used consistently for maps, workspaces, sources and
 event actions. Public Flow discovery can also use the public hosted widget;
 private widgets must use the authenticated same-origin build.
+
+For the inspected Flow source, explicitly set `HEAT_HOST_SIGN_IN_PATH=/flow/login`.
+The binding's `/login` fallback belongs to Tourify. Packaging supplies a Flow
+configuration example and supports `--sign-in-path /login` for a separately
+reviewed Tourify target. A widget mount does not itself project Flow public
+events into HEAT or activate a ticket source.
 
 Opening `/heat/connect` shows the active authorized organization and an explicit
 Connect action. The form is origin-checked, protected by a signed, short-lived

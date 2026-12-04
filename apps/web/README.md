@@ -26,6 +26,14 @@ saved view or widget message.
 
 ## Host and source context
 
+For a Next host mounted at `/heat/`, use the reproducible package command
+`node scripts/host-package.mjs --output ../heat-host-package`. It sets Vite's
+asset base, scopes the web manifest and checks emitted references; setting only
+the API URL on an ordinary root build does not establish a working subpath.
+The package includes a read-only installation planner and a small `/heat`
+entry route. See `integrations/flow/packaging/README.md` for the exact source
+manifest, conflict handling and activation requirements.
+
 Build the host bundle with `VITE_HEAT_API_BASE=/api/heat` for the complete
 same-origin gateway described in `integrations/flow`. The gateway covers map,
 workspaces, source health/operations, geography search, public event details

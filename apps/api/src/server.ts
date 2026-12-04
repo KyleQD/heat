@@ -5,7 +5,7 @@ const env = loadEnv();
 const app = await buildApp();
 
 app
-  .listen({ port: env.PORT, host: "0.0.0.0" })
+  .listen({ port: env.PORT, host: env.API_HOST })
   .then((address) => {
     app.log.info(`HEAT API listening at ${address}`);
   })

@@ -52,9 +52,13 @@ jobs:
           npm run test --workspace @heat/intelligence
           npm run test --workspace @heat/widget
           npm run test --workspace @heat/web
+          node --test scripts/host-package.test.mjs
       - name: Web production build
         working-directory: .
         run: npm run build:web
+      - name: Build and validate the same-origin Flow host artifact
+        working-directory: .
+        run: node scripts/host-package.mjs --output "$RUNNER_TEMP/heat-host-package"
       - name: Dependency audit (prod deps, high+)
         working-directory: .
         run: npm audit --omit=dev --audit-level=high
@@ -74,6 +78,27 @@ jobs:
         run: |
           npx tsx src/db/migrateCli.ts down
           npx tsx src/db/migrateCli.ts up
+
+  api-image:
+    name: api-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the complete runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          load: true
+          push: false
+          tags: heat-api:packaging-smoke
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start packaged API and one-shot worker under restricted roles
+        run: bash scripts/smoke-api-image.sh heat-api:packaging-smoke
 
   ios-core:
     name: ios-core

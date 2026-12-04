@@ -18,6 +18,10 @@ The review application continues to label its sample data explicitly. This chang
 does not invent source access, workspace grants, payment histories, provider
 geography, successful production syncs, or a calibrated prediction model.
 
+For the subsequent runtime, database and host-packaging work, see
+[activation continuation](ACTIVATION_CONTINUATION_2026-12-04.md). That report also
+records the remaining authoritative-host and live-source activation evidence.
+
 ## What changed across the requested categories
 
 | Category | Delivered behavior |

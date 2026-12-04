@@ -20,6 +20,12 @@ describe("production config isolation (C011)", () => {
     expect(env.DATABASE_URL).toContain("localhost:5433");
   });
 
+  it("keeps container binding by default and allows only explicit loopback for local process smoke", () => {
+    expect(loadEnv({ NODE_ENV: "test" }).API_HOST).toBe("0.0.0.0");
+    expect(loadEnv({ NODE_ENV: "test", API_HOST: "127.0.0.1" }).API_HOST).toBe("127.0.0.1");
+    expect(() => loadEnv({ NODE_ENV: "test", API_HOST: "external.example" })).toThrow(/SAFE_CONFIG_ERROR.*API_HOST/);
+  });
+
   it("production REJECTS localhost database URLs", () => {
     expect(() =>
       loadEnv({

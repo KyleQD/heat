@@ -8,6 +8,7 @@ const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().positive().default(8787),
+    API_HOST: z.enum(["127.0.0.1", "0.0.0.0"]).default("0.0.0.0"),
     DATABASE_URL: z.string().min(1).optional(),
     // Optional provider keys stay server-side only; absent by default in V1.
     TICKETMASTER_API_KEY: z.string().optional(),

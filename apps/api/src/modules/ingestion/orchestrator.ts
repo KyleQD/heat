@@ -444,12 +444,14 @@ export interface OrchestrateOptions {
   /** HEAT-D007 — tiered schedule window passed through to the provider. */
   timeWindow?: { start: Date; end: Date };
   onCanonicalChange?: () => Promise<void>;
+  signal?: AbortSignal;
 }
 
 export async function orchestrateTicketmasterIngestion(
   db: Queryable,
   opts: OrchestrateOptions,
 ): Promise<IngestOutcome> {
+  opts.signal?.throwIfAborted();
   // HEAT-D012 — the fixture pathway exists ONLY for tests/replay tooling.
   if (opts.fixtures != null && process.env.NODE_ENV === "production") {
     throw new Error("FIXTURE_INGESTION_FORBIDDEN");
@@ -495,7 +497,22 @@ export async function orchestrateTicketmasterIngestion(
     failed: 0,
   };
 
+  if (opts.signal?.aborted) {
+    await db.query(
+      "UPDATE ingestion_runs SET status='failed',completed_at=now(),error_summary='WORKER_ABORTED' WHERE id=$1",
+      [runId],
+    );
+    opts.signal.throwIfAborted();
+  }
+
   for (const { raw, normalized: n } of candidates) {
+    if (opts.signal?.aborted) {
+      await db.query(
+        "UPDATE ingestion_runs SET status='failed',completed_at=now(),error_summary='WORKER_ABORTED' WHERE id=$1",
+        [runId],
+      );
+      opts.signal.throwIfAborted();
+    }
     try {
       // Idempotent by provider identity — but "seen before" never means
       // "stale forever": HEAT-D009 requires cancellation/postponement and

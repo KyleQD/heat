@@ -9,6 +9,8 @@ audience, momentum, tour-opportunity, and aggregate community layers.
 
 - [Audit implementation](docs/AUDIT_IMPLEMENTATION_2026-12-04.md): all 34
   recommendations, verification evidence and remaining environment activation gates.
+- [Activation continuation](docs/ACTIVATION_CONTINUATION_2026-12-04.md): runtime
+  packaging, restricted database/worker verification and a reproducible host package.
 - [Platform master plan](docs/HEAT_PLATFORM_MASTER_PLAN.md): product scope,
   source feasibility, architecture, interpretation, privacy, and rollout gates.
 - [Implementation report](docs/HEAT_IMPLEMENTATION_REPORT.md): what is built,
@@ -78,7 +80,7 @@ heat/
 docker compose -f infra/docker-compose.yml up -d --wait
 
 # 2. Migrate + seed Las Vegas fixtures
-npm install
+npm ci
 npm run db:migrate && npm run db:seed
 
 # 3. Run the API (http://localhost:8787)
@@ -100,7 +102,7 @@ native creation — all against your local API.
 npm run typecheck                          # All TypeScript workspaces
 npm test                                   # Workspace suites; see API README for DB prerequisites
 HEAT_INTELLIGENCE_DATABASE_TESTS=1 npm test --workspace @heat/api -- test/intelligence.database.test.ts
-cd apps/ios/HeatKit && swift build && swift run heatkit-check   # 32 core-logic checks, no Xcode needed
+cd apps/ios/HeatKit && swift build && swift run heatkit-check   # 49 core-logic checks, no Xcode needed
 ```
 
 ## Product rules honored (non-negotiable list)
